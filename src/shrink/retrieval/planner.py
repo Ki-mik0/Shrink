@@ -10,9 +10,14 @@ relevant. Relevant functions keep their bodies at the skeleton level; other
 documents with a relevant paragraph are compressed lightly (level 1); the rest
 gets the level asked for.
 
+``--expand N``: the relevant functions, and those named by ``--keep``, are
+widened along calls (see :mod:`shrink.retrieval.callgraph`): what they call and
+what calls them, N steps away, keeps its body too.
+
 ``--budget N``: while the output is over N tokens, the least relevant document
 (the largest one, without a query) is compressed one step harder: its level
-goes up, to 3 at most, and only then do its kept functions lose their bodies.
+goes up, to 3 at most, and only then do its kept functions lose their bodies,
+those added by ``--expand`` before the ones that matched.
 Nothing is cut off: if even that is too much, a warning says how close it got.
 """
 
@@ -39,6 +44,7 @@ class Plan:
     relevance: float  # 0..1, best chunk of this document against the best overall
     output: Document | None = None
     tokens: int = 0
+    expanded: frozenset[str] = frozenset()  # the part of ``doc.keep`` added by --expand
 
 
 @dataclass(frozen=True)
@@ -57,6 +63,8 @@ class Planner:
         count: Count | None = None,
         report: Callable[[str], None] | None = None,
         warn: Callable[[str], None] | None = None,
+        names: frozenset[str] = frozenset(),
+        expand: int = 0,
     ) -> None:
         if budget is not None and count is None:
             raise ValueError("a budget needs a token counter")
@@ -65,11 +73,15 @@ class Planner:
         self._count = count
         self._report = report
         self._warn = warn
+        self._names = names  # --keep: only a starting point for --expand here
+        self._expand = expand
 
     def plan(self, docs: list[Document], level: int, compress: Compress) -> list[Plan]:
         plans = [Plan(doc, level, 0.0) for doc in docs]
         if self._query:
             self._apply_query(plans, level)
+        if self._expand > 0:
+            self._apply_expand(plans)
         if self._budget is not None:
             self._fit_budget(plans, compress)
         else:
@@ -105,6 +117,38 @@ class Planner:
         matched = sum(1 for plan in plans if plan.relevance >= RELEVANT_SHARE)
         self._say(f"query: {matched} of {len(plans)} file(s) relevant; kept: {', '.join(kept)}")
 
+    # ---------------------------------------------------------------- expand
+
+    def _apply_expand(self, plans: list[Plan]) -> None:
+        seeds = [(i, name) for i, plan in enumerate(plans) for name in plan.doc.keep]
+        if not seeds and not self._names:
+            return
+        from shrink.compressors.auto import choose_mode
+        from shrink.retrieval.callgraph import CallGraph
+
+        graph = CallGraph(
+            (i, plan.doc.path, plan.doc.text)
+            for i, plan in enumerate(plans)
+            if choose_mode(plan.doc) == "code"
+        )
+        added: dict[int, set[str]] = {}
+        notes: list[str] = []
+
+        def label(node: tuple[int, str]) -> str:
+            return f"{plans[node[0]].doc.label}:{node[1]}"
+
+        for found in graph.neighbours({*seeds, *graph.named(self._names)}, self._expand):
+            index, name = found.node
+            added.setdefault(index, set()).add(name)
+            relation = "calls" if found.calls_via else "called by"
+            notes.append(f"{label(found.node)} ({relation} {label(found.via)})")
+        for index, names in added.items():
+            plan = plans[index]
+            plan.expanded = frozenset(names)
+            plan.doc = replace(plan.doc, keep=plan.doc.keep | plan.expanded)
+        if notes:
+            self._say(f"expand: +{len(notes)} function(s): {', '.join(notes)}")
+
     # ---------------------------------------------------------------- budget
 
     def _fit_budget(self, plans: list[Plan], compress: Compress) -> None:
@@ -118,11 +162,16 @@ class Planner:
             candidates = [plan for plan in plans if plan.doc.keep or plan.level < MAX_LEVEL]
             if not candidates:
                 break
+            # bodies --expand added go as soon as dropping them shortens anything
+            widened = [plan for plan in candidates if plan.expanded and plan.level == MAX_LEVEL]
             plan = min(
-                candidates,
+                widened or candidates,
                 key=lambda p: (p.relevance, -p.tokens, plans.index(p)),
             )
-            if plan.level < MAX_LEVEL:
+            if widened:
+                plan.doc = replace(plan.doc, keep=plan.doc.keep - plan.expanded)
+                plan.expanded = frozenset()
+            elif plan.level < MAX_LEVEL:
                 plan.level += 1
             else:  # kept functions only matter at the skeleton level: drop them last
                 plan.doc = replace(plan.doc, keep=frozenset())

@@ -206,7 +206,9 @@ def test_apply_with_context_keeps_what_the_model_never_saw(
     repo: Path, runner: CliRunner, tmp_path: Path
 ) -> None:
     packed = f"app/main.py\n---\n{MAIN}---\n"
-    context = runner.invoke(cli, ["-l", "3", "--keep", "create_app", "--patch"], input=packed)
+    context = runner.invoke(
+        cli, ["-l", "3", "--keep", "create_app", "--expand", "0", "--patch"], input=packed
+    )
     assert context.exit_code == 0
     assert "app.include_router(health.router)" in context.stdout  # kept
     assert "def build():\n    ...\n" in context.stdout

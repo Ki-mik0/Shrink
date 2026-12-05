@@ -326,6 +326,25 @@ python eval/run_generation.py --report
 python eval/run_generation.py --model particle-ai/particle-1:free --reasoning none --variants original,L3+keep+dedent+brief+patch
 ```
 
+### Чи можна не називати функції вручну: граф викликів
+
+Ідею взято з [Graphify](https://github.com/Graphify-Labs/graphify): вибрані функції розширюються по графу викликів (`--expand`). Заміряно лише **вхід** (o200k_base, весь запит), модель ще не питали:
+
+| Контекст (L3 + `--dedent --brief --patch`) | Вхід | Проти оригіналу (11 556) |
+| --- | ---: | ---: |
+| `--keep create_app --expand 0` (як у підсумковому прогоні) | 5 416 | −53% |
+| `--keep create_app --expand 1` (+5 функцій) | 5 618 | −51% |
+| `--query` = текст задачі, `--expand 0` | 8 485 | −27% |
+| `--query` = текст задачі, `--expand 1` (+6 функцій) | 8 727 | −24% |
+
+Сама задача як запит **не замінює** ручний `--keep`: вона перелічує всі помічники, які треба повторно використати, кожен рядок задачі ранжується окремо, і релевантними виходять 14 файлів із 15. Розширення по графу дешеве (≈200–250 токенів), але чи покращує воно відповідь, покаже лише прогін:
+
+```powershell
+python eval/run_generation.py --model particle-ai/particle-1:free --reasoning none --runs 3 --variants L3+query-expand+dedent+brief+patch
+```
+
+Про цифри самого Graphify: заявлені «71.5x менше токенів» міряють лише вхід на корпусі з 52 файлів, а на 6-файловому прикладі з їхнього ж README виграш близько 1x. Тут рахується весь запит (вхід і вихід) і перевіряється поведінка застосунку.
+
 ### Пілот моделей (по 1 прогону, `--reasoning none`)
 
 Перший запуск показав, що обидві моделі відповідають на `main.py` **двома блоками** в одному `## Patch:`: імпорт, а потім рядки `app.include_router(...)`, прив'язані до наявного `app.include_router(health.router)`. Парсер брав лише перший блок, тож роутери не реєструвалися. Тепер `## Patch:` може мати кілька блоків, і блок із відступом вставляється за рядком-якорем, що трапляється у файлі рівно один раз (`insert_fragment` у `src/shrink/restore.py`). Таблиці нижче перераховано по тих самих відповідях, без нових запитів.
@@ -350,7 +369,7 @@ python eval/run_generation.py --model particle-ai/particle-1:free --reasoning no
 | **L3 + keep + dedent + brief + patch** | 5 416 | 4 526 | 9 942 | **−51,1%** | 0/3 | **100%** | **95%** |
 
 ```powershell
-files-to-prompt src | shrink -l 3 --keep create_app --brief --dedent --patch > context.txt
+files-to-prompt src | shrink -l 3 --keep create_app --expand 0 --brief --dedent --patch > context.txt
 shrink apply answer.md --context context.txt
 ```
 

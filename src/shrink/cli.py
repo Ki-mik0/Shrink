@@ -141,10 +141,30 @@ def _download(what: str, encoding: str) -> None:
     messages.info(f"{what} ready in {folder}; {done}")
 
 
-def _build_planner(
-    query: str | None, budget: int | None, encoding: str, verbose: bool
+def _names(spec: str | None) -> frozenset[str]:
+    """``--keep a,B.c`` as a set of names."""
+    return frozenset(name.strip() for name in (spec or "").split(",") if name.strip())
+
+
+def _expand_depth(expand: int | None, query: str | None, keep: str | None) -> int:
+    """``--expand`` defaults to one call when there is something to start from."""
+    if query or keep:
+        return 1 if expand is None else expand
+    if expand:
+        raise click.UsageError("--expand needs --query or --keep")
+    return 0
+
+
+def _build_planner(  # noqa: PLR0917 - mirrors the options
+    query: str | None,
+    budget: int | None,
+    encoding: str,
+    verbose: bool,
+    names: frozenset[str],
+    expand: int,
 ) -> Planner | None:
-    if not query and budget is None:
+    """``names``: ``--keep`` functions to expand from (empty below the skeleton level)."""
+    if not query and budget is None and not (names and expand):
         return None
     from shrink.retrieval.planner import Planner
 
@@ -159,6 +179,8 @@ def _build_planner(
         count=count,
         report=messages.info if verbose else None,
         warn=messages.warn,
+        names=names,
+        expand=expand,
     )
 
 
@@ -182,8 +204,7 @@ def _build_compressor(  # noqa: PLR0917 - mirrors the options
     if keep:
         from shrink.compressors.keep import KeepCompressor
 
-        names = frozenset(name.strip() for name in keep.split(",") if name.strip())
-        compressor = KeepCompressor(compressor, names)
+        compressor = KeepCompressor(compressor, _names(keep))
     if not (translate or no_docs or dedent):
         return compressor
     from shrink.compressors.chain import ChainCompressor
@@ -319,6 +340,13 @@ def _build_compressor(  # noqa: PLR0917 - mirrors the options
     "create_app,Store.open.",
 )
 @click.option(
+    "--expand",
+    type=click.IntRange(min=0),
+    metavar="N",
+    help="With --keep or --query: also keep whole the Python functions within N calls of "
+    "those, callees and callers (default 1, 0 turns it off). Reads the whole input first.",
+)
+@click.option(
     "--patch",
     is_flag=True,
     help="Add a note asking for '## Patch:' blocks with only the changed definitions "
@@ -379,6 +407,7 @@ def cli(  # noqa: PLR0917 - one parameter per Click option
     no_docs: bool,
     brief: bool,
     keep: str | None,
+    expand: int | None,
     patch: bool,
     lazy: bool,
     dedent: bool,
@@ -409,6 +438,9 @@ def cli(  # noqa: PLR0917 - one parameter per Click option
         _download(download, encoding)
         return
     parsed_price = _parse_price(price, cache_hit)
+    depth = _expand_depth(expand, query, keep)
+    # without a query or a budget, bodies only disappear at the skeleton level
+    seeds = _names(keep) if level == MAX_LEVEL or budget is not None else frozenset()
     try:
         if sys.stdin is not None and sys.stdin.isatty():
             messages.info(
@@ -420,7 +452,7 @@ def cli(  # noqa: PLR0917 - one parameter per Click option
             compressor=_build_compressor(mode, translate, translate_from, no_docs, dedent, keep),
             writer=StdoutWriter(),
             reporter=_build_reporter(stats, diff, encoding, parsed_price),
-            planner=_build_planner(query, budget, encoding, bool(stats or diff)),
+            planner=_build_planner(query, budget, encoding, bool(stats or diff), seeds, depth),
             trailer=_answer_notes(brief=brief, lazy=lazy, dedent=dedent, patch=patch),
         )
         pipeline.run(level)

@@ -15,6 +15,8 @@ stub bodies and ``...`` gaps) and ``+dedent`` (the context and the answer in a
 compact layout: Python with one space per level, JS/HTML/CSS unindented).
 ``+keep`` leaves the functions the task names in code (``create_app()``) whole
 in the context (``shrink --keep``), and ``+patch`` asks for ``## Patch:`` blocks.
+``+query-expand`` names nothing by hand: the task text is the ``--query``, widened
+by one call (``--expand 1``).
 
 For every answer it records input tokens (exact o200k_base and what the
 provider counted), output tokens, whether the answer was cut off, the time it
@@ -77,6 +79,7 @@ from shrink.compressors.nodocs import NoDocsCompressor
 from shrink.document import Document
 from shrink.edits import EditError, apply_edits, split_edits
 from shrink.observability.stats import make_counter
+from shrink.retrieval.planner import Planner
 
 HERE = Path(__file__).resolve().parent
 STARTER = HERE / "generation" / "starter"
@@ -94,6 +97,7 @@ VARIANTS = [
     "L3+brief+lazy",
     "L3+dedent+brief+lazy",
     "L3+keep+dedent+brief+patch",
+    "L3+query-expand+dedent+brief+patch",
 ]
 #: Variants whose answers a user would write with ``shrink apply``.
 APPLIED = ("+lazy", "+dedent", "+patch")
@@ -188,8 +192,8 @@ def named_in_task() -> frozenset[str]:
 
 
 def context_with(level: int, features: list[str]) -> str:
-    """``shrink --level N`` with ``--keep``, ``--no-docs`` or ``--dedent`` over the
-    starter, framed like the other variants."""
+    """``shrink --level N`` with ``--keep``, ``--query --expand``, ``--no-docs`` or
+    ``--dedent`` over the starter, framed like the other variants."""
     steps: list[Any] = [AutoCompressor()]
     if "no-docs" in features:
         steps.append(NoDocsCompressor())
@@ -198,9 +202,12 @@ def context_with(level: int, features: list[str]) -> str:
     compressor: Any = ChainCompressor(steps)
     if "keep" in features:
         compressor = KeepCompressor(compressor, named_in_task())
-    docs = [
-        compressor.compress(Document(text, path=label), level) for label, text in starter_files()
-    ]
+    docs = [Document(text, path=label) for label, text in starter_files()]
+    if "query-expand" in features:
+        plans = Planner(query=task_text(), expand=1).plan(docs, level, compressor.compress)
+        docs = [plan.output or plan.doc for plan in plans]
+    else:
+        docs = [compressor.compress(doc, level) for doc in docs]
     return "".join(f"{doc.path}\n---\n{doc.text.rstrip()}\n---\n" for doc in docs)
 
 

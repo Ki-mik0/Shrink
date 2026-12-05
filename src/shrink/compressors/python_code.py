@@ -30,9 +30,10 @@ Python source. Every level keeps the code valid: the result is parsed again and
 must have the same signatures (and, at levels 1-2, the same code) as the input.
 Files that do not parse are passed through unchanged with a warning.
 
-  level 1  light     remove comments (shebang, encoding line and pragmas such as
-                     `# type: ignore`, `# noqa` are kept), trailing whitespace and
-                     extra blank lines; strings are never touched
+  level 1  light     remove comments (shebang, encoding line, pragmas such as
+                     `# type: ignore`, `# noqa`, and comments starting with NOTE,
+                     WHY, HACK, FIXME, TODO or XXX are kept), trailing whitespace
+                     and extra blank lines; strings are never touched
   level 2  medium    + shorten docstrings to their first line
   level 3  skeleton  + replace function bodies with `...`, keeping signatures,
                      type hints, decorators and the one-line docstring; classes,
@@ -47,6 +48,8 @@ _PRAGMA = re.compile(
     r"#\s*(type:|noqa|pragma|fmt:|pylint:|mypy:|isort:|ruff:|nosec|pyright:|pyre-|flake8)",
     re.IGNORECASE,
 )
+#: Comments that say why the code is as it is; upper case only, so prose is not caught.
+_RATIONALE = re.compile(r"#\s*(NOTE|WHY|HACK|FIXME|TODO|XXX)\b")
 _CODING = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*[-\w.]+")
 _LONE_CR = re.compile(r"\r(?!\n)")
 _SENTENCE_END = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\bcf)[.!?](?=\s|$)")  # not after e.g.
@@ -218,7 +221,7 @@ def _keep_comment(comment: str, row: int, lines: list[str]) -> bool:
         return True
     if row <= 2 and _CODING.match(lines[row - 1]):
         return True
-    return _PRAGMA.match(comment) is not None
+    return _PRAGMA.match(comment) is not None or _RATIONALE.match(comment) is not None
 
 
 def _protect(first: int, last: int, keep_ws: set[int], keep_blank: set[int]) -> None:
