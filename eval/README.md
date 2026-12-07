@@ -16,16 +16,16 @@ python eval/bench_compression.py --others   # + Repomix 1.19.0 і skim 3.3.0 ч�
 
 Потрібен словник токенізатора (`shrink --download tokenizer`): токени рахуються точно (o200k_base). Корпус описано в [corpus.py](corpus.py): 10 модулів stdlib того Python, що запускає скрипт (версія пишеться в результат), увесь код shrink, українські README і план, лог pytest з ANSI-кольорами ([corpus/pytest.log](corpus/pytest.log)) і JSON зі списком пакетів ([corpus/packages.json](corpus/packages.json)). Для кожного Python-файлу перевіряється, чи вивід ще розбирається `ast.parse`.
 
-Результат на Python 3.12.10 ([results/compression.md](results/compression.md)), 33 файли, 115 273 токени:
+Результат на Python 3.12.10 ([results/compression.md](results/compression.md)), 42 файли, 155 864 токени:
 
 | Інструмент | Токени | Зміна | Валідний Python |
 | --- | ---: | ---: | ---: |
-| shrink L1 (коментарі) | 98 110 | −14,9% | 33/33 |
-| shrink L2 (+ докстрінги) | 85 206 | −26,1% | 33/33 |
-| **shrink L3 (скелет)** | **26 529** | **−77,0%** | **33/33** |
-| skim `structure` | 36 292 | −68,5% | 33/33 |
-| Repomix `--compress` | 62 227 | −46,0% | 0/33 |
-| skim `signatures` | 11 156 | −90,3% | 0/33 |
+| shrink L1 (коментарі) | 137 235 | −12,0% | 42/42 |
+| shrink L2 (+ докстрінги) | 121 162 | −22,3% | 42/42 |
+| **shrink L3 (скелет)** | **38 705** | **−75,2%** | **42/42** |
+| skim `structure` | 49 135 | −68,5% | 42/42 |
+| Repomix `--compress` | 84 245 | −45,9% | 0/42 |
+| skim `signatures` | 15 606 | −90,0% | 0/42 |
 
 Серед інструментів, що лишають код валідним, shrink L3 стискає найсильніше. Сильніше стискає лише skim `signatures`, але його вивід уже не Python. Repomix вставляє між фрагментами роздільник `⋮----`, тому жоден файл не розбирається.
 

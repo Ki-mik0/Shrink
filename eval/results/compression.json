@@ -7,35 +7,35 @@
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 16619,
+    "tokens": 16650,
     "valid": true,
-    "ms": 146.31999999983236
+    "ms": 211.06540000005225
    },
    "shrink L2": {
-    "tokens": 14917,
+    "tokens": 14948,
     "valid": true,
-    "ms": 485.29379999945377
+    "ms": 587.7116999999998
    },
    "shrink L3": {
-    "tokens": 2727,
+    "tokens": 2741,
     "valid": true,
-    "ms": 615.9403999999995
+    "ms": 711.2220000000207
    },
    "repomix --compress": {
     "tokens": 10860,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 5117,
     "valid": true,
-    "ms": 5699.236999999812,
+    "ms": 3765.9830000000056,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 2126,
     "valid": false,
-    "ms": 2802.9029999997874,
+    "ms": 2950.420099999974,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
@@ -48,33 +48,33 @@
    "shrink L1": {
     "tokens": 8012,
     "valid": true,
-    "ms": 84.397299999182
+    "ms": 108.80520000000615
    },
    "shrink L2": {
     "tokens": 7142,
     "valid": true,
-    "ms": 247.2290999994584
+    "ms": 287.6496999999745
    },
    "shrink L3": {
     "tokens": 1640,
     "valid": true,
-    "ms": 291.4920000002894
+    "ms": 346.4672000000064
    },
    "repomix --compress": {
     "tokens": 9172,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 4968,
     "valid": true,
-    "ms": 2687.3760999997103,
+    "ms": 2745.479199999977,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 1853,
     "valid": false,
-    "ms": 2614.3058999996356,
+    "ms": 3065.6679000001077,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
@@ -85,35 +85,35 @@
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 3553,
+    "tokens": 3569,
     "valid": true,
-    "ms": 20.37650000056601
+    "ms": 20.389899999941008
    },
    "shrink L2": {
-    "tokens": 2095,
+    "tokens": 2111,
     "valid": true,
-    "ms": 58.357799999612325
+    "ms": 58.31320000004325
    },
    "shrink L3": {
-    "tokens": 854,
+    "tokens": 870,
     "valid": true,
-    "ms": 91.2850000004255
+    "ms": 108.66950000001907
    },
    "repomix --compress": {
     "tokens": 3269,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 1565,
     "valid": true,
-    "ms": 3013.3165000006557,
+    "ms": 2565.9586999998965,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 205,
     "valid": false,
-    "ms": 2521.4311999998245,
+    "ms": 3245.2425000000176,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
@@ -124,35 +124,35 @@
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 2494,
+    "tokens": 2514,
     "valid": true,
-    "ms": 23.166899999523594
+    "ms": 24.569299999939176
    },
    "shrink L2": {
-    "tokens": 2494,
+    "tokens": 2514,
     "valid": true,
-    "ms": 72.3613000000114
+    "ms": 80.98010000003342
    },
    "shrink L3": {
     "tokens": 433,
     "valid": true,
-    "ms": 93.80319999945641
+    "ms": 91.21210000000701
    },
    "repomix --compress": {
     "tokens": 951,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 420,
     "valid": true,
-    "ms": 2706.5787999999884,
+    "ms": 2978.9074000000255,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 121,
     "valid": false,
-    "ms": 2616.8070000003354,
+    "ms": 2491.8337000000292,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
@@ -165,33 +165,33 @@
    "shrink L1": {
     "tokens": 1209,
     "valid": true,
-    "ms": 9.999799999604875
+    "ms": 12.097699999912948
    },
    "shrink L2": {
     "tokens": 998,
     "valid": true,
-    "ms": 34.349900000052
+    "ms": 43.19729999997435
    },
    "shrink L3": {
     "tokens": 151,
     "valid": true,
-    "ms": 44.58900000008725
+    "ms": 67.30749999996988
    },
    "repomix --compress": {
     "tokens": 883,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 185,
     "valid": true,
-    "ms": 2635.3745999995226,
+    "ms": 2685.903899999971,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 33,
     "valid": false,
-    "ms": 2493.3490000003076,
+    "ms": 2810.2005000000645,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
@@ -204,33 +204,33 @@
    "shrink L1": {
     "tokens": 2889,
     "valid": true,
-    "ms": 18.947499999740103
+    "ms": 19.756799999981922
    },
    "shrink L2": {
     "tokens": 2171,
     "valid": true,
-    "ms": 62.7970000005007
+    "ms": 59.97950000005403
    },
    "shrink L3": {
     "tokens": 609,
     "valid": true,
-    "ms": 82.6654000002236
+    "ms": 96.5244999999868
    },
    "repomix --compress": {
     "tokens": 1751,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 767,
     "valid": true,
-    "ms": 2618.7087999996947,
+    "ms": 2957.2425000000067,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 184,
     "valid": false,
-    "ms": 2661.929599999894,
+    "ms": 2705.2112999999736,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
@@ -243,33 +243,33 @@
    "shrink L1": {
     "tokens": 3148,
     "valid": true,
-    "ms": 19.594800000049872
+    "ms": 20.282800000018142
    },
    "shrink L2": {
     "tokens": 2396,
     "valid": true,
-    "ms": 68.23569999960455
+    "ms": 82.8223999999409
    },
    "shrink L3": {
     "tokens": 618,
     "valid": true,
-    "ms": 88.26829999998154
+    "ms": 90.22200000003977
    },
    "repomix --compress": {
     "tokens": 1818,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 758,
     "valid": true,
-    "ms": 2891.5790000000925,
+    "ms": 2959.6870999999965,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 304,
     "valid": false,
-    "ms": 2566.782500000045,
+    "ms": 2814.9541000000227,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
@@ -282,33 +282,33 @@
    "shrink L1": {
     "tokens": 3525,
     "valid": true,
-    "ms": 11.583900000005087
+    "ms": 11.147800000003372
    },
    "shrink L2": {
     "tokens": 1214,
     "valid": true,
-    "ms": 26.532500000030268
+    "ms": 30.421199999977944
    },
    "shrink L3": {
     "tokens": 452,
     "valid": true,
-    "ms": 36.168499999803316
+    "ms": 41.392499999915344
    },
    "repomix --compress": {
     "tokens": 2732,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 1191,
     "valid": true,
-    "ms": 2808.5363999998663,
+    "ms": 2528.4211999999116,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 159,
     "valid": false,
-    "ms": 2554.9551000003703,
+    "ms": 3008.1910000000107,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
@@ -319,35 +319,35 @@
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 7101,
+    "tokens": 7114,
     "valid": true,
-    "ms": 52.82650000026479
+    "ms": 62.46109999995042
    },
    "shrink L2": {
-    "tokens": 6115,
+    "tokens": 6128,
     "valid": true,
-    "ms": 171.1563999997452
+    "ms": 183.82289999999557
    },
    "shrink L3": {
     "tokens": 1704,
     "valid": true,
-    "ms": 230.11769999993703
+    "ms": 238.47109999996974
    },
    "repomix --compress": {
     "tokens": 4902,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 1646,
     "valid": true,
-    "ms": 2813.020000000506,
+    "ms": 2345.8431000000246,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 692,
     "valid": false,
-    "ms": 2535.186199999771,
+    "ms": 2955.300399999942,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
@@ -358,581 +358,854 @@
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 15207,
+    "tokens": 15221,
     "valid": true,
-    "ms": 129.052799999954
+    "ms": 118.75420000001213
    },
    "shrink L2": {
-    "tokens": 13901,
+    "tokens": 13915,
     "valid": true,
-    "ms": 391.0816999996314
+    "ms": 406.5249999999878
    },
    "shrink L3": {
     "tokens": 2614,
     "valid": true,
-    "ms": 514.7303000003376
+    "ms": 546.5403000000606
    },
    "repomix --compress": {
     "tokens": 8408,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 2724,
     "valid": true,
-    "ms": 2854.96349999994,
+    "ms": 2750.509299999976,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 1128,
     "valid": false,
-    "ms": 2642.4144999991768,
+    "ms": 3231.5719000000627,
+    "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   }
+  },
+  "shrink/apply.py": {
+   "original": {
+    "tokens": 3364,
+    "valid": true,
+    "ms": 0.0
+   },
+   "shrink L1": {
+    "tokens": 3317,
+    "valid": true,
+    "ms": 25.56189999995695
+   },
+   "shrink L2": {
+    "tokens": 2845,
+    "valid": true,
+    "ms": 73.84059999992587
+   },
+   "shrink L3": {
+    "tokens": 1205,
+    "valid": true,
+    "ms": 115.80030000004626
+   },
+   "repomix --compress": {
+    "tokens": 1835,
+    "valid": false,
+    "ms": 824.8419238095233
+   },
+   "skim structure": {
+    "tokens": 1227,
+    "valid": true,
+    "ms": 2514.1962999999805,
+    "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   },
+   "skim signatures": {
+    "tokens": 376,
+    "valid": false,
+    "ms": 2997.040699999957,
+    "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   }
+  },
+  "shrink/brief.py": {
+   "original": {
+    "tokens": 1149,
+    "valid": true,
+    "ms": 0.0
+   },
+   "shrink L1": {
+    "tokens": 1148,
+    "valid": true,
+    "ms": 4.316000000017084
+   },
+   "shrink L2": {
+    "tokens": 809,
+    "valid": true,
+    "ms": 7.536300000083429
+   },
+   "shrink L3": {
+    "tokens": 695,
+    "valid": true,
+    "ms": 13.068700000076205
+   },
+   "repomix --compress": {
+    "tokens": 486,
+    "valid": false,
+    "ms": 824.8419238095233
+   },
+   "skim structure": {
+    "tokens": 1004,
+    "valid": true,
+    "ms": 2802.583000000027,
+    "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   },
+   "skim signatures": {
+    "tokens": 79,
+    "valid": false,
+    "ms": 3314.848099999949,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/cli.py": {
    "original": {
-    "tokens": 3007,
+    "tokens": 4050,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 3005,
+    "tokens": 4032,
     "valid": true,
-    "ms": 20.44949999981327
+    "ms": 34.01880000001256
    },
    "shrink L2": {
-    "tokens": 2772,
+    "tokens": 3724,
     "valid": true,
-    "ms": 69.06989999970392
+    "ms": 84.44770000005519
    },
    "shrink L3": {
-    "tokens": 1615,
+    "tokens": 2240,
     "valid": true,
-    "ms": 113.60639999929845
+    "ms": 125.77190000001792
    },
    "repomix --compress": {
-    "tokens": 901,
+    "tokens": 1213,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 1573,
+    "tokens": 2146,
     "valid": true,
-    "ms": 2658.709600000293,
+    "ms": 2646.0049999999455,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
-    "tokens": 379,
+    "tokens": 561,
     "valid": false,
-    "ms": 2773.810599999706,
+    "ms": 3701.5718000000106,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/compressors/auto.py": {
    "original": {
-    "tokens": 812,
+    "tokens": 904,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 794,
+    "tokens": 886,
     "valid": true,
-    "ms": 4.828699999961827
+    "ms": 5.808499999943706
    },
    "shrink L2": {
-    "tokens": 794,
+    "tokens": 886,
     "valid": true,
-    "ms": 15.791900000294845
+    "ms": 16.740000000027067
    },
    "shrink L3": {
-    "tokens": 478,
+    "tokens": 554,
     "valid": true,
-    "ms": 26.6697999995813
+    "ms": 25.992800000040006
    },
    "repomix --compress": {
-    "tokens": 327,
+    "tokens": 365,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 490,
+    "tokens": 566,
     "valid": true,
-    "ms": 2593.011199999637,
+    "ms": 2443.5609000000795,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 95,
     "valid": false,
-    "ms": 2727.873400000135,
+    "ms": 2800.3259000000753,
+    "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   }
+  },
+  "shrink/compressors/base.py": {
+   "original": {
+    "tokens": 571,
+    "valid": true,
+    "ms": 0.0
+   },
+   "shrink L1": {
+    "tokens": 570,
+    "valid": true,
+    "ms": 3.325199999949291
+   },
+   "shrink L2": {
+    "tokens": 432,
+    "valid": true,
+    "ms": 9.837100000027021
+   },
+   "shrink L3": {
+    "tokens": 320,
+    "valid": true,
+    "ms": 18.912799999952767
+   },
+   "repomix --compress": {
+    "tokens": 462,
+    "valid": false,
+    "ms": 824.8419238095233
+   },
+   "skim structure": {
+    "tokens": 447,
+    "valid": true,
+    "ms": 2821.022300000095,
+    "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   },
+   "skim signatures": {
+    "tokens": 94,
+    "valid": false,
+    "ms": 2625.2847000000656,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/compressors/chain.py": {
    "original": {
-    "tokens": 347,
+    "tokens": 715,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 347,
+    "tokens": 697,
     "valid": true,
-    "ms": 2.6221999996778322
+    "ms": 6.477599999925587
    },
    "shrink L2": {
-    "tokens": 304,
+    "tokens": 621,
     "valid": true,
-    "ms": 9.41419999981008
+    "ms": 17.327200000067933
    },
    "shrink L3": {
-    "tokens": 128,
+    "tokens": 221,
     "valid": true,
-    "ms": 12.287999999898602
+    "ms": 26.709500000038133
    },
    "repomix --compress": {
-    "tokens": 203,
+    "tokens": 392,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 174,
+    "tokens": 289,
     "valid": true,
-    "ms": 2618.70159999944,
+    "ms": 3007.174299999974,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
-    "tokens": 48,
+    "tokens": 97,
     "valid": false,
-    "ms": 2715.3863000003184,
+    "ms": 2991.605599999957,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/compressors/json_mode.py": {
    "original": {
-    "tokens": 1420,
+    "tokens": 1540,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 1336,
+    "tokens": 1404,
     "valid": true,
-    "ms": 9.97300000017276
+    "ms": 11.409300000082112
    },
    "shrink L2": {
-    "tokens": 1253,
+    "tokens": 1321,
     "valid": true,
-    "ms": 35.02719999960391
+    "ms": 36.06260000003658
    },
    "shrink L3": {
-    "tokens": 619,
+    "tokens": 656,
     "valid": true,
-    "ms": 49.13029999988794
+    "ms": 56.62730000005922
    },
    "repomix --compress": {
-    "tokens": 846,
+    "tokens": 951,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 698,
+    "tokens": 788,
     "valid": true,
-    "ms": 2690.8604999998715,
+    "ms": 3005.8539999999994,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
-    "tokens": 160,
+    "tokens": 170,
     "valid": false,
-    "ms": 2702.397199999723,
+    "ms": 2655.284100000017,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/compressors/log.py": {
    "original": {
-    "tokens": 1903,
+    "tokens": 2155,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 1811,
+    "tokens": 1992,
     "valid": true,
-    "ms": 15.00820000001113
+    "ms": 14.844700000026023
    },
    "shrink L2": {
-    "tokens": 1746,
+    "tokens": 1927,
     "valid": true,
-    "ms": 56.26289999963774
+    "ms": 55.715200000008736
    },
    "shrink L3": {
-    "tokens": 806,
+    "tokens": 946,
     "valid": true,
-    "ms": 59.301199999936216
+    "ms": 67.46250000003329
    },
    "repomix --compress": {
-    "tokens": 1129,
+    "tokens": 1280,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 870,
+    "tokens": 1082,
     "valid": true,
-    "ms": 3472.3717999995642,
+    "ms": 2694.041200000015,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
-    "tokens": 145,
+    "tokens": 157,
     "valid": false,
-    "ms": 2661.37179999987,
+    "ms": 3398.4766999999465,
+    "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   }
+  },
+  "shrink/compressors/nodocs.py": {
+   "original": {
+    "tokens": 417,
+    "valid": true,
+    "ms": 0.0
+   },
+   "shrink L1": {
+    "tokens": 404,
+    "valid": true,
+    "ms": 2.286799999978939
+   },
+   "shrink L2": {
+    "tokens": 286,
+    "valid": true,
+    "ms": 6.262500000048021
+   },
+   "shrink L3": {
+    "tokens": 155,
+    "valid": true,
+    "ms": 10.19270000006145
+   },
+   "repomix --compress": {
+    "tokens": 293,
+    "valid": false,
+    "ms": 824.8419238095233
+   },
+   "skim structure": {
+    "tokens": 277,
+    "valid": true,
+    "ms": 2931.7369000000326,
+    "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   },
+   "skim signatures": {
+    "tokens": 55,
+    "valid": false,
+    "ms": 2959.595199999967,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/compressors/python_code.py": {
    "original": {
-    "tokens": 3241,
+    "tokens": 3756,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 3125,
+    "tokens": 3583,
     "valid": true,
-    "ms": 35.69599999991624
+    "ms": 29.44830000001275
    },
    "shrink L2": {
-    "tokens": 2928,
+    "tokens": 3386,
     "valid": true,
-    "ms": 81.378500000028
+    "ms": 101.91540000005261
    },
    "shrink L3": {
-    "tokens": 1245,
+    "tokens": 1351,
     "valid": true,
-    "ms": 145.28239999981452
+    "ms": 151.13959999996496
    },
    "repomix --compress": {
-    "tokens": 1739,
+    "tokens": 2014,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 1288,
+    "tokens": 1404,
     "valid": true,
-    "ms": 2813.7040999999954,
+    "ms": 3019.973799999889,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
-    "tokens": 495,
+    "tokens": 506,
     "valid": false,
-    "ms": 2980.8630000006815,
+    "ms": 2898.858799999971,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/compressors/registry.py": {
    "original": {
-    "tokens": 736,
+    "tokens": 785,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 728,
+    "tokens": 777,
     "valid": true,
-    "ms": 4.997099999854981
+    "ms": 5.0059000000146625
    },
    "shrink L2": {
-    "tokens": 657,
+    "tokens": 706,
     "valid": true,
-    "ms": 15.02390000041487
+    "ms": 15.12460000003557
    },
    "shrink L3": {
-    "tokens": 441,
+    "tokens": 490,
     "valid": true,
-    "ms": 25.732199999765726
+    "ms": 25.245899999958965
    },
    "repomix --compress": {
     "tokens": 337,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 511,
+    "tokens": 560,
     "valid": true,
-    "ms": 2800.8184000000256,
+    "ms": 2591.4712999999665,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 84,
     "valid": false,
-    "ms": 2807.8190000005634,
+    "ms": 3115.2785000001586,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/compressors/text.py": {
    "original": {
-    "tokens": 2227,
+    "tokens": 2591,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 2099,
+    "tokens": 2452,
     "valid": true,
-    "ms": 16.325099999448867
+    "ms": 18.82310000007692
    },
    "shrink L2": {
-    "tokens": 2008,
+    "tokens": 2361,
     "valid": true,
-    "ms": 55.017700000462355
+    "ms": 65.03280000003997
    },
    "shrink L3": {
-    "tokens": 1026,
+    "tokens": 1246,
     "valid": true,
-    "ms": 79.11710000007588
+    "ms": 84.88080000006448
    },
    "repomix --compress": {
-    "tokens": 1352,
+    "tokens": 1455,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 1156,
+    "tokens": 1373,
     "valid": true,
-    "ms": 3158.777100000407,
+    "ms": 2259.361399999989,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
-    "tokens": 266,
+    "tokens": 288,
     "valid": false,
-    "ms": 2956.663599999956,
+    "ms": 2787.986499999988,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/compressors/translate.py": {
    "original": {
-    "tokens": 4118,
+    "tokens": 4171,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 3853,
+    "tokens": 3906,
     "valid": true,
-    "ms": 27.93130000009114
+    "ms": 28.299600000082137
    },
    "shrink L2": {
-    "tokens": 3637,
+    "tokens": 3690,
     "valid": true,
-    "ms": 87.66999999988911
+    "ms": 92.61349999997037
    },
    "shrink L3": {
-    "tokens": 2058,
+    "tokens": 2078,
     "valid": true,
-    "ms": 132.59170000037557
+    "ms": 124.92009999994025
    },
    "repomix --compress": {
-    "tokens": 1929,
+    "tokens": 1951,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 2428,
     "valid": true,
-    "ms": 2924.5759999994334,
+    "ms": 2794.001699999967,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 411,
     "valid": false,
-    "ms": 2893.9565000000584,
+    "ms": 2857.2042000000692,
+    "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   }
+  },
+  "shrink/compressors/web.py": {
+   "original": {
+    "tokens": 6420,
+    "valid": true,
+    "ms": 0.0
+   },
+   "shrink L1": {
+    "tokens": 6214,
+    "valid": true,
+    "ms": 57.077599999956874
+   },
+   "shrink L2": {
+    "tokens": 5949,
+    "valid": true,
+    "ms": 190.1101999999355
+   },
+   "shrink L3": {
+    "tokens": 1923,
+    "valid": true,
+    "ms": 230.65900000005968
+   },
+   "repomix --compress": {
+    "tokens": 3198,
+    "valid": false,
+    "ms": 824.8419238095233
+   },
+   "skim structure": {
+    "tokens": 1861,
+    "valid": true,
+    "ms": 2539.1041000000314,
+    "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   },
+   "skim signatures": {
+    "tokens": 684,
+    "valid": false,
+    "ms": 2780.5516999999327,
+    "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   }
+  },
+  "shrink/edits.py": {
+   "original": {
+    "tokens": 1417,
+    "valid": true,
+    "ms": 0.0
+   },
+   "shrink L1": {
+    "tokens": 1359,
+    "valid": true,
+    "ms": 11.34290000004512
+   },
+   "shrink L2": {
+    "tokens": 1191,
+    "valid": true,
+    "ms": 38.497000000006665
+   },
+   "shrink L3": {
+    "tokens": 445,
+    "valid": true,
+    "ms": 50.2420999999913
+   },
+   "repomix --compress": {
+    "tokens": 921,
+    "valid": false,
+    "ms": 824.8419238095233
+   },
+   "skim structure": {
+    "tokens": 551,
+    "valid": true,
+    "ms": 3733.071300000006,
+    "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   },
+   "skim signatures": {
+    "tokens": 123,
+    "valid": false,
+    "ms": 2851.5237000001434,
+    "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   }
+  },
+  "shrink/indent.py": {
+   "original": {
+    "tokens": 5013,
+    "valid": true,
+    "ms": 0.0
+   },
+   "shrink L1": {
+    "tokens": 4875,
+    "valid": true,
+    "ms": 52.7170999999953
+   },
+   "shrink L2": {
+    "tokens": 4523,
+    "valid": true,
+    "ms": 135.26059999992412
+   },
+   "shrink L3": {
+    "tokens": 1222,
+    "valid": true,
+    "ms": 183.3837000000358
+   },
+   "repomix --compress": {
+    "tokens": 2757,
+    "valid": false,
+    "ms": 824.8419238095233
+   },
+   "skim structure": {
+    "tokens": 1268,
+    "valid": true,
+    "ms": 2620.296899999971,
+    "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   },
+   "skim signatures": {
+    "tokens": 463,
+    "valid": false,
+    "ms": 2806.4649000000372,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/integrations/adapters.py": {
    "original": {
-    "tokens": 1482,
+    "tokens": 2310,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 1451,
+    "tokens": 2259,
     "valid": true,
-    "ms": 12.404699999933655
+    "ms": 20.044999999981883
    },
    "shrink L2": {
-    "tokens": 1285,
+    "tokens": 2039,
     "valid": true,
-    "ms": 39.66729999956442
+    "ms": 61.99870000000374
    },
    "shrink L3": {
-    "tokens": 323,
+    "tokens": 628,
     "valid": true,
-    "ms": 59.25569999999425
+    "ms": 97.160600000052
    },
    "repomix --compress": {
-    "tokens": 653,
+    "tokens": 1154,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 487,
+    "tokens": 771,
     "valid": true,
-    "ms": 2758.960400000433,
+    "ms": 2690.595499999972,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
-    "tokens": 181,
+    "tokens": 236,
     "valid": false,
-    "ms": 2969.5881999996345,
+    "ms": 2878.3538000000135,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/integrations/commands.py": {
    "original": {
-    "tokens": 1896,
+    "tokens": 1916,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 1871,
+    "tokens": 1891,
     "valid": true,
-    "ms": 13.272299999698589
+    "ms": 14.022899999986294
    },
    "shrink L2": {
-    "tokens": 1687,
+    "tokens": 1689,
     "valid": true,
-    "ms": 41.892100000040955
+    "ms": 39.38430000005155
    },
    "shrink L3": {
     "tokens": 803,
     "valid": true,
-    "ms": 69.3647999996756
+    "ms": 61.49609999999939
    },
    "repomix --compress": {
-    "tokens": 901,
+    "tokens": 921,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 828,
     "valid": true,
-    "ms": 2720.3181000004406,
+    "ms": 2346.787899999981,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 169,
     "valid": false,
-    "ms": 3028.9769999999407,
+    "ms": 2900.0287999999728,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/integrations/gain.py": {
    "original": {
-    "tokens": 990,
+    "tokens": 1027,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 990,
+    "tokens": 1014,
     "valid": true,
-    "ms": 10.500999999749183
+    "ms": 8.045700000025136
    },
    "shrink L2": {
-    "tokens": 948,
+    "tokens": 972,
     "valid": true,
-    "ms": 28.071900000213645
+    "ms": 30.472699999904762
    },
    "shrink L3": {
-    "tokens": 280,
+    "tokens": 287,
     "valid": true,
-    "ms": 44.969900000069174
+    "ms": 37.6442000000452
    },
    "repomix --compress": {
-    "tokens": 344,
+    "tokens": 373,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 321,
+    "tokens": 328,
     "valid": true,
-    "ms": 2812.3224000000846,
+    "ms": 2433.9191000000255,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
-    "tokens": 126,
+    "tokens": 133,
     "valid": false,
-    "ms": 3127.245500000754,
+    "ms": 2808.4188999998787,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/integrations/proxy.py": {
    "original": {
-    "tokens": 1882,
+    "tokens": 2049,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 1794,
+    "tokens": 1920,
     "valid": true,
-    "ms": 18.11730000008538
+    "ms": 15.137099999947168
    },
    "shrink L2": {
-    "tokens": 1633,
+    "tokens": 1759,
     "valid": true,
-    "ms": 50.783700000465615
+    "ms": 48.9561000000549
    },
    "shrink L3": {
-    "tokens": 540,
+    "tokens": 583,
     "valid": true,
-    "ms": 72.74120000056428
+    "ms": 66.4160000000038
    },
    "repomix --compress": {
-    "tokens": 884,
+    "tokens": 1008,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 790,
+    "tokens": 820,
     "valid": true,
-    "ms": 2831.773400000202,
+    "ms": 2604.9127999999655,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
-    "tokens": 276,
+    "tokens": 293,
     "valid": false,
-    "ms": 2882.3141999992004,
+    "ms": 2710.7942000000094,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/integrations/shrinker.py": {
    "original": {
-    "tokens": 954,
+    "tokens": 1111,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 929,
+    "tokens": 1019,
     "valid": true,
-    "ms": 8.732400000553753
+    "ms": 8.74429999998938
    },
    "shrink L2": {
-    "tokens": 867,
+    "tokens": 957,
     "valid": true,
-    "ms": 28.06830000008631
+    "ms": 44.00989999999183
    },
    "shrink L3": {
-    "tokens": 303,
+    "tokens": 343,
     "valid": true,
-    "ms": 42.18739999942045
+    "ms": 40.34949999993387
    },
    "repomix --compress": {
-    "tokens": 440,
+    "tokens": 569,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 358,
+    "tokens": 400,
     "valid": true,
-    "ms": 2733.152699999664,
+    "ms": 2549.319300000093,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
-    "tokens": 161,
+    "tokens": 196,
     "valid": false,
-    "ms": 2896.9316000002436,
+    "ms": 2352.0974999999,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
@@ -945,33 +1218,33 @@
    "shrink L1": {
     "tokens": 1048,
     "valid": true,
-    "ms": 8.784800000285031
+    "ms": 6.971099999987018
    },
    "shrink L2": {
     "tokens": 975,
     "valid": true,
-    "ms": 22.851499999887892
+    "ms": 24.73910000003343
    },
    "shrink L3": {
     "tokens": 575,
     "valid": true,
-    "ms": 39.61699999945267
+    "ms": 34.08079999996971
    },
    "repomix --compress": {
     "tokens": 452,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 652,
     "valid": true,
-    "ms": 3064.49800000064,
+    "ms": 2699.872599999935,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 73,
     "valid": false,
-    "ms": 2896.8363999993016,
+    "ms": 2788.3763999998337,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
@@ -984,111 +1257,150 @@
    "shrink L1": {
     "tokens": 463,
     "valid": true,
-    "ms": 3.188100000443228
+    "ms": 3.149300000018229
    },
    "shrink L2": {
     "tokens": 406,
     "valid": true,
-    "ms": 11.386600000150793
+    "ms": 10.277400000063608
    },
    "shrink L3": {
     "tokens": 202,
     "valid": true,
-    "ms": 17.796899999666493
+    "ms": 15.778600000089682
    },
    "repomix --compress": {
     "tokens": 255,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 275,
     "valid": true,
-    "ms": 3464.089199999762,
+    "ms": 2592.422799999895,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 79,
     "valid": false,
-    "ms": 3093.7030000004597,
+    "ms": 2250.6207999999788,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/observability/stats.py": {
    "original": {
-    "tokens": 2482,
+    "tokens": 2508,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 2393,
+    "tokens": 2405,
     "valid": true,
-    "ms": 19.649200000458222
+    "ms": 18.552600000020902
    },
    "shrink L2": {
-    "tokens": 2300,
+    "tokens": 2312,
     "valid": true,
-    "ms": 67.02299999960815
+    "ms": 63.97640000000138
    },
    "shrink L3": {
     "tokens": 748,
     "valid": true,
-    "ms": 94.0904999997656
+    "ms": 89.3329000000449
    },
    "repomix --compress": {
-    "tokens": 1198,
+    "tokens": 1220,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 788,
     "valid": true,
-    "ms": 3097.9817999996158,
+    "ms": 3553.5334999999577,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 332,
     "valid": false,
-    "ms": 2654.4657999993433,
+    "ms": 2565.3846999998677,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/pipeline.py": {
    "original": {
-    "tokens": 881,
+    "tokens": 1057,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 858,
+    "tokens": 1018,
     "valid": true,
-    "ms": 7.519599999795901
+    "ms": 8.474299999988943
    },
    "shrink L2": {
-    "tokens": 801,
+    "tokens": 961,
     "valid": true,
-    "ms": 26.183100000707782
+    "ms": 27.297599999997146
    },
    "shrink L3": {
-    "tokens": 376,
+    "tokens": 404,
     "valid": true,
-    "ms": 39.01540000060777
+    "ms": 48.725999999987835
    },
    "repomix --compress": {
-    "tokens": 412,
+    "tokens": 468,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 417,
+    "tokens": 446,
     "valid": true,
-    "ms": 4533.180600000378,
+    "ms": 3339.4585999999435,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
-    "tokens": 223,
+    "tokens": 244,
     "valid": false,
-    "ms": 2654.6500000004016,
+    "ms": 2416.485899999998,
+    "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   }
+  },
+  "shrink/restore.py": {
+   "original": {
+    "tokens": 14579,
+    "valid": true,
+    "ms": 0.0
+   },
+   "shrink L1": {
+    "tokens": 14078,
+    "valid": true,
+    "ms": 141.64549999998144
+   },
+   "shrink L2": {
+    "tokens": 13317,
+    "valid": true,
+    "ms": 458.1046000000697
+   },
+   "shrink L3": {
+    "tokens": 3408,
+    "valid": true,
+    "ms": 649.4334000000208
+   },
+   "repomix --compress": {
+    "tokens": 7930,
+    "valid": false,
+    "ms": 824.8419238095233
+   },
+   "skim structure": {
+    "tokens": 3183,
+    "valid": true,
+    "ms": 2735.4383000000553,
+    "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   },
+   "skim signatures": {
+    "tokens": 1784,
+    "valid": false,
+    "ms": 3047.165599999971,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
@@ -1101,111 +1413,150 @@
    "shrink L1": {
     "tokens": 660,
     "valid": true,
-    "ms": 5.326599999534665
+    "ms": 4.566400000044268
    },
    "shrink L2": {
     "tokens": 579,
     "valid": true,
-    "ms": 19.91730000008829
+    "ms": 14.472299999965799
    },
    "shrink L3": {
     "tokens": 285,
     "valid": true,
-    "ms": 27.49989999938407
+    "ms": 22.046100000011393
    },
    "repomix --compress": {
     "tokens": 338,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 369,
     "valid": true,
-    "ms": 3705.6714999998803,
+    "ms": 3207.074999999918,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 37,
     "valid": false,
-    "ms": 2692.1285999997053,
+    "ms": 3724.180400000023,
+    "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   }
+  },
+  "shrink/retrieval/callgraph.py": {
+   "original": {
+    "tokens": 2314,
+    "valid": true,
+    "ms": 0.0
+   },
+   "shrink L1": {
+    "tokens": 2187,
+    "valid": true,
+    "ms": 20.54889999999432
+   },
+   "shrink L2": {
+    "tokens": 1954,
+    "valid": true,
+    "ms": 60.223700000051394
+   },
+   "shrink L3": {
+    "tokens": 691,
+    "valid": true,
+    "ms": 84.99289999997472
+   },
+   "repomix --compress": {
+    "tokens": 1446,
+    "valid": false,
+    "ms": 824.8419238095233
+   },
+   "skim structure": {
+    "tokens": 843,
+    "valid": true,
+    "ms": 2543.272399999978,
+    "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
+   },
+   "skim signatures": {
+    "tokens": 270,
+    "valid": false,
+    "ms": 4081.7703000000165,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/retrieval/planner.py": {
    "original": {
-    "tokens": 1519,
+    "tokens": 2341,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 1450,
+    "tokens": 2210,
     "valid": true,
-    "ms": 14.699800000016694
+    "ms": 17.55419999994956
    },
    "shrink L2": {
-    "tokens": 1253,
+    "tokens": 1874,
     "valid": true,
-    "ms": 42.82619999958115
+    "ms": 60.17210000004525
    },
    "shrink L3": {
-    "tokens": 376,
+    "tokens": 519,
     "valid": true,
-    "ms": 60.48740000005637
+    "ms": 81.66369999992185
    },
    "repomix --compress": {
-    "tokens": 776,
+    "tokens": 1289,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 618,
+    "tokens": 844,
     "valid": true,
-    "ms": 2845.4466000002867,
+    "ms": 3097.4129999999604,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
-    "tokens": 174,
+    "tokens": 241,
     "valid": false,
-    "ms": 2777.4890999999116,
+    "ms": 3715.1936000000205,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/splitting/formats.py": {
    "original": {
-    "tokens": 1780,
+    "tokens": 1887,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 1766,
+    "tokens": 1863,
     "valid": true,
-    "ms": 14.341099999910512
+    "ms": 24.880099999904814
    },
    "shrink L2": {
-    "tokens": 1644,
+    "tokens": 1739,
     "valid": true,
-    "ms": 44.516299999486364
+    "ms": 43.85479999996278
    },
    "shrink L3": {
-    "tokens": 928,
+    "tokens": 1010,
     "valid": true,
-    "ms": 83.0537000001641
+    "ms": 79.95210000001407
    },
    "repomix --compress": {
-    "tokens": 961,
+    "tokens": 1004,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 984,
+    "tokens": 1063,
     "valid": true,
-    "ms": 2817.209599999842,
+    "ms": 2607.874000000038,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 188,
     "valid": false,
-    "ms": 2866.9277999997576,
+    "ms": 4064.896699999963,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
@@ -1218,72 +1569,72 @@
    "shrink L1": {
     "tokens": 982,
     "valid": true,
-    "ms": 7.839300000341609
+    "ms": 7.130200000005971
    },
    "shrink L2": {
     "tokens": 798,
     "valid": true,
-    "ms": 24.613899999167188
+    "ms": 22.71459999997205
    },
    "shrink L3": {
     "tokens": 363,
     "valid": true,
-    "ms": 35.743899999943096
+    "ms": 34.62799999999788
    },
    "repomix --compress": {
     "tokens": 767,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
     "tokens": 563,
     "valid": true,
-    "ms": 2908.5955999998987,
+    "ms": 2886.443600000007,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
     "tokens": 133,
     "valid": false,
-    "ms": 2700.894900000094,
+    "ms": 4149.167900000066,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   },
   "shrink/validation.py": {
    "original": {
-    "tokens": 601,
+    "tokens": 752,
     "valid": true,
     "ms": 0.0
    },
    "shrink L1": {
-    "tokens": 600,
+    "tokens": 751,
     "valid": true,
-    "ms": 4.4384000002537505
+    "ms": 5.738199999996141
    },
    "shrink L2": {
-    "tokens": 488,
+    "tokens": 637,
     "valid": true,
-    "ms": 13.90579999952024
+    "ms": 17.354299999965406
    },
    "shrink L3": {
-    "tokens": 209,
+    "tokens": 277,
     "valid": true,
-    "ms": 25.42840000023716
+    "ms": 25.502899999992223
    },
    "repomix --compress": {
-    "tokens": 337,
+    "tokens": 395,
     "valid": false,
-    "ms": 560.0478515151542
+    "ms": 824.8419238095233
    },
    "skim structure": {
-    "tokens": 313,
+    "tokens": 350,
     "valid": true,
-    "ms": 2563.158299999486,
+    "ms": 2898.4905999999455,
     "notice": "[skim] structure view: bodies removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    },
    "skim signatures": {
-    "tokens": 116,
+    "tokens": 150,
     "valid": false,
-    "ms": 2819.809699999496,
+    "ms": 5708.358500000031,
     "notice": "[skim] signatures view: all but signatures removed \u2014 SKIM_PASSTHROUGH=1 for full output"
    }
   }
@@ -1291,17 +1642,17 @@
  "other": {
   "README.md (uk)": {
    "kind": "text",
-   "original": 5808,
-   "L1": 5808,
-   "L2": 5808,
-   "L3": 5654
+   "original": 9440,
+   "L1": 9440,
+   "L2": 9440,
+   "L3": 9241
   },
   "docs/PLAN.md (uk)": {
    "kind": "text",
-   "original": 5222,
-   "L1": 5222,
-   "L2": 5222,
-   "L3": 4795
+   "original": 5781,
+   "L1": 5781,
+   "L2": 5781,
+   "L3": 5339
   },
   "messy.md": {
    "kind": "text",
