@@ -22,7 +22,7 @@ import tokenize
 from collections.abc import Callable
 
 from shrink import validation
-from shrink.compressors.base import Step, check_level
+from shrink.compressors.base import Step, check_level, level_failed
 from shrink.document import Document
 
 HELP = """\
@@ -78,7 +78,12 @@ class CodeCompressor:
         steps: list[Step] = []
         text = doc.text
         for k in range(1, level + 1):
-            new = skeletonize(text, doc.keep) if k == 3 else _LEVELS[k](text)
+            try:
+                new = skeletonize(text, doc.keep) if k == 3 else _LEVELS[k](text)
+            except Exception as exc:
+                if not steps:
+                    raise
+                raise level_failed(self.name, k, steps, exc) from exc
             if len(new) <= len(text):  # guard: a step never makes the file longer
                 text = new
             steps.append(Step(STEP_NAMES[k], doc.with_text(text)))
@@ -350,6 +355,7 @@ def _collect_bodies(
 
 def functions(text: str) -> list[tuple[str, str]]:
     """``(qualified name, source)`` of every outermost function and method."""
+    text = text.removeprefix("\ufeff")
     tree = ast.parse(text)
     found: list[tuple[str, str]] = []
 

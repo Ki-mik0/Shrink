@@ -105,6 +105,16 @@ def _json_lines(body: str, dump: Callable[[object], str]) -> str:
     return "".join(out)
 
 
+# Half a surrogate pair (``"\ud83d"``) cannot be written as UTF-8. U+DC80..U+DCFF
+# stay: that is how bytes that were not UTF-8 pass through (surrogateescape).
+_UNWRITABLE = re.compile(r"[\ud800-\udc7f\udd00-\udfff]")
+
+
+def _quote(value: str) -> str:
+    quoted = json.dumps(value, ensure_ascii=False)
+    return _UNWRITABLE.sub(lambda m: f"\\u{ord(m.group()):04x}", quoted)
+
+
 def _dumper(level: int) -> Callable[[object], str]:
     limits = _LIMITS[level]
 
@@ -114,7 +124,7 @@ def _dumper(level: int) -> Callable[[object], str]:
         if isinstance(value, str):
             if limits is not None and len(value) > limits[2]:
                 value = f"{value[: limits[3]]}... (+{len(value) - limits[3]} chars)"
-            return json.dumps(value, ensure_ascii=False)
+            return _quote(value)
         if isinstance(value, _Object):
             return "{" + ",".join(f"{dump(k)}:{dump(v)}" for k, v in value) + "}"
         if isinstance(value, list):

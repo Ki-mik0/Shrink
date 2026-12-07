@@ -29,6 +29,7 @@ Diff or Not to Diff?"), with symbols as anchors instead of copied lines.
 from __future__ import annotations
 
 import ast
+import contextlib
 import itertools
 import re
 from collections import defaultdict
@@ -300,6 +301,7 @@ def views_of(original: str, path: str) -> list[str]:
     """What shrink may have shown the model of this file: every level, with and
     without docstrings. An answer part equal to one of them was not changed."""
     from shrink.compressors.auto import AutoCompressor
+    from shrink.compressors.base import PartialResult
     from shrink.compressors.nodocs import NoDocsCompressor
     from shrink.document import Document
 
@@ -308,6 +310,8 @@ def views_of(original: str, path: str) -> list[str]:
     for level in (1, 2, 3):
         try:
             view = AutoCompressor().compress(doc, level)
+        except PartialResult as partial:
+            view = partial.doc
         except (SyntaxError, ValueError):  # a file the mode cannot read has no views
             continue
         # NoDocsCompressor keeps its input when it cannot drop the docs.
@@ -774,11 +778,42 @@ def _line_prefix(toks: list[web.Tok], i: int) -> str:
     return _norm("".join(t.text for t in toks[k:i]))
 
 
-def _js_bodies(src: str) -> list[tuple[str, int, int]]:
-    """(key, start, end) of every ``function`` and block-arrow body (the ``{...}``)."""
+@dataclass(frozen=True)
+class _JsBody:
+    name: str  # the function's name (or the line that opens it), for reports
+    path: tuple[str, ...]  # names of the enclosing classes, objects and functions, then ``name``
+    start: int  # offsets of the ``{...}`` block
+    end: int
+
+
+def _js_bodies(src: str, base: int = 0) -> list[_JsBody]:
+    """Every ``function`` and block-arrow body of ``src``, in order; offsets are
+    shifted by ``base``."""
     toks = web.lex_js(src)
     offs = _offsets(toks)
-    found: list[tuple[str, int, int]] = []
+    found = _function_blocks(toks)
+    bodies: list[_JsBody] = []
+    enclosing: list[str | None] = []  # one entry per open brace
+    for i, tok in enumerate(toks):
+        if tok.kind != "punct" or tok.text not in "{}":
+            continue
+        if tok.text == "}":
+            if enclosing:
+                enclosing.pop()
+            continue
+        if i in found:
+            name, close = found[i]
+            path = (*(label for label in enclosing if label is not None), name)
+            bodies.append(_JsBody(name, path, base + offs[i], base + offs[close] + 1))
+            enclosing.append(name)
+        else:
+            enclosing.append(_block_label(toks, i))
+    return bodies
+
+
+def _function_blocks(toks: list[web.Tok]) -> dict[int, tuple[str, int]]:
+    """Index of the ``{`` of every function body -> (name, index of its ``}``)."""
+    found: dict[int, tuple[str, int]] = {}
     for i, tok in enumerate(toks):
         key: str | None = None
         body = None
@@ -802,35 +837,70 @@ def _js_bodies(src: str) -> list[tuple[str, int, int]]:
         if body is None:
             continue
         open_, close_ = body
-        found.append((key or _line_prefix(toks, open_), offs[open_], offs[close_] + 1))
+        found[open_] = (key or _line_prefix(toks, open_), close_)
+    return found
+
+
+def _block_label(toks: list[web.Tok], i: int) -> str | None:
+    """The name a ``{`` that is not a function body belongs to: ``class A ... {``,
+    ``name = {`` or ``name: {``."""
+    k = _prev(toks, i)
+    while k >= 0 and toks[k].text not in ("{", "}", ";", "(", ")", "="):
+        if toks[k].kind == "word" and toks[k].text == "class":
+            n = _next_sig(toks, k)
+            return f"class {toks[n].text}"
+        k = _prev(toks, k)
+    return _assigned_name(toks, i)
+
+
+def _js_originals(originals: list[_JsBody], answer: list[_JsBody]) -> list[list[int]]:
+    """For every body of ``answer``, the bodies of ``originals`` it may stand for:
+    one when that is certain, several when it is not, none when it is new.
+
+    Bodies are matched by path; several with one path are told apart by their
+    order, if the answer has as many of them.
+    """
+    by_path: dict[tuple[str, ...], list[int]] = defaultdict(list)
+    by_name: dict[str, list[int]] = defaultdict(list)
+    for i, body in enumerate(originals):
+        by_path[body.path].append(i)
+        by_name[body.name].append(i)
+    asked: dict[tuple[str, ...], list[int]] = defaultdict(list)
+    for j, body in enumerate(answer):
+        asked[body.path].append(j)
+    found: list[list[int]] = []
+    for j, body in enumerate(answer):
+        same = by_path.get(body.path) or by_name.get(body.name, [])
+        if len(same) > 1 and body.path in by_path and len(asked[body.path]) == len(same):
+            same = [same[asked[body.path].index(j)]]
+        found.append(list(same))
     return found
 
 
 def _fill_js_stubs(
-    originals: dict[str, str], text: str, report: Report, orig_text: str | None
+    original: tuple[str, list[_JsBody]],
+    text: str,
+    bodies: list[_JsBody],
+    report: Report,
+    orig_text: str | None,
 ) -> str:
+    """``text`` with every stub among ``bodies`` replaced by the body it stands
+    for in ``original`` (its text and bodies)."""
+    source, originals = original
     edits: list[tuple[int, int, str]] = []
-    seen: dict[str, int] = defaultdict(int)
-    for key, start, end in _js_bodies(text):
+    for found, matches in zip(bodies, _js_originals(originals, bodies), strict=True):
+        start, end = found.start, found.end
         if _norm(text[start + 1 : end - 1]) != _STUB_JS:
             continue
-        seen[key] += 1
-        body = originals.get(key)
-        if body is None or _norm(body[1:-1]) == _STUB_JS:
-            report.unresolved.append(key)
+        body = source[originals[matches[0]].start : originals[matches[0]].end] if matches else ""
+        if len(matches) != 1 or _norm(body[1:-1]) == _STUB_JS:
+            report.unresolved.append(found.name)  # nothing, or no telling which
             continue
         line_start = text.rfind("\n", 0, start) + 1
         here = len(text[line_start:start]) - len(text[line_start:start].lstrip(" \t"))
         edits.append((start, end, _reindent_block(body, here, orig_text)))
         report.bodies += 1
-    out: list[str] = []
-    pos = 0
-    for start, end, replacement in sorted(edits):
-        out.append(text[pos:start])
-        out.append(replacement)
-        pos = end
-    out.append(text[pos:])
-    return "".join(out)
+    return _splice(text, edits)
 
 
 def _js_code(body: str) -> list[tuple[str, str]]:
@@ -840,22 +910,30 @@ def _js_code(body: str) -> list[tuple[str, str]]:
 def _reject_js(original: str, text: str, shown: str, report: Report) -> str:
     """:func:`_reject_python` for the ``{/* ... */}`` bodies of JavaScript."""
     try:
-        hidden = {key for key, s, e in _js_bodies(shown) if _norm(shown[s + 1 : e - 1]) == _STUB_JS}
-        originals = {key: original[s:e] for key, s, e in _js_bodies(original)}
+        views = _js_bodies(shown)
+        originals = _js_bodies(original)
         results = _js_bodies(text)
     except web.LexError:
         return text
+    hidden = {
+        i
+        for view, matches in zip(views, _js_originals(originals, views), strict=True)
+        if _norm(shown[view.start + 1 : view.end - 1]) == _STUB_JS
+        for i in matches
+    }
     edits: list[tuple[int, int, str]] = []
     done = 0
-    for key, start, end in results:
-        if start < done or key not in hidden or key not in originals:
+    for found, matches in zip(results, _js_originals(originals, results), strict=True):
+        start, end = found.start, found.end
+        if start < done or len(matches) != 1 or matches[0] not in hidden:
             continue
-        if _js_code(text[start:end]) == _js_code(originals[key]):
+        body = original[originals[matches[0]].start : originals[matches[0]].end]
+        if _js_code(text[start:end]) == _js_code(body):
             continue
         line_start = text.rfind("\n", 0, start) + 1
         here = len(text[line_start:start]) - len(text[line_start:start].lstrip(" \t"))
-        edits.append((start, end, _reindent_block(originals[key], here, original)))
-        report.reverted.append(key)
+        edits.append((start, end, _reindent_block(body, here, original)))
+        report.reverted.append(found.name)
         done = end
     return _splice(text, edits)
 
@@ -967,11 +1045,11 @@ def restore_js(
     except web.LexError as exc:
         raise RestoreError(f"the answer cannot be read as JavaScript: {exc}") from None
     text = answer
-    originals: dict[str, str] = {}
+    originals: list[_JsBody] = []
     if original is not None:
         try:
             orig_items = _js_items(original)
-            originals = {key: original[s:e] for key, s, e in _js_bodies(original)}
+            originals = _js_bodies(original)
         except web.LexError:
             orig_items = []
         index = _index(views or [original], _js_items)
@@ -986,7 +1064,7 @@ def restore_js(
                 if merged is not None
                 else whole_items(orig_items, ans_items, report, combine)
             )
-    return _fill_js_stubs(originals, text, report, original)
+    return _fill_js_stubs((original or "", originals), text, _js_bodies(text), report, original)
 
 
 # ------------------------------------------------------------------ HTML
@@ -1076,39 +1154,29 @@ def restore_html(
     answer: str,
     report: Report,
     views: list[str] | None = None,
-    partial: bool = False,  # a fragment is merged by element either way
+    partial: bool = False,  # "## Patch:": merged by element, never the new file
 ) -> str:
     text = answer
     if original is not None:
         whole = re.search(r"<html\b|<!doctype", answer, re.I) is not None
         whole_orig = re.search(r"<html\b|<!doctype", original, re.I) is not None
         nodes = _html_top(answer)
-        if any(kind == "gap" for _, _, kind in nodes) or (whole_orig and not whole):
+        gap = any(kind == "gap" for _, _, kind in nodes)
+        if gap or ((partial or whole_orig) and not whole):
             text = _merge_html(original, nodes, report)
-    originals: dict[str, str] = {}
-    if original is not None:
-        for code in _scripts(original):
-            originals.update({key: code[s:e] for key, s, e in _js_bodies(code)})
-    pieces: list[str] = []
-    pos = 0
-    for match in re.finditer(
-        r"(<script\b(?![^>]*\bsrc=)[^>]*>)(.*?)(</script\s*>)", text, re.I | re.S
-    ):
-        pieces.append(text[pos : match.start(2)])
-        try:
-            pieces.append(_fill_js_stubs(originals, match.group(2), report, None))
-        except web.LexError:
-            pieces.append(match.group(2))
-        pos = match.end(2)
-    pieces.append(text[pos:])
-    return "".join(pieces)
+    source = original or ""
+    return _fill_js_stubs(
+        (source, _script_bodies(source)), text, _script_bodies(text), report, None
+    )
 
 
-def _scripts(src: str) -> list[str]:
-    return [
-        m.group(1)
-        for m in re.finditer(r"<script\b(?![^>]*\bsrc=)[^>]*>(.*?)</script\s*>", src, re.I | re.S)
-    ]
+def _script_bodies(src: str) -> list[_JsBody]:
+    """The function bodies of every inline script, with offsets in the page."""
+    found: list[_JsBody] = []
+    for match in re.finditer(r"<script\b(?![^>]*\bsrc=)[^>]*>(.*?)</script\s*>", src, re.I | re.S):
+        with contextlib.suppress(web.LexError):  # an unreadable script is left alone
+            found += _js_bodies(match.group(1), match.start(1))
+    return found
 
 
 def _html_target(
@@ -1320,6 +1388,25 @@ _RESTORERS = {"python": restore_python, "js": restore_js, "html": restore_html, 
 _REJECTORS = {"python": _reject_python, "js": _reject_js}
 
 
+def _require_mergeable(original: str, kind: str | None) -> None:
+    """A patch holds only what changes: where it cannot be merged, writing it would
+    replace the file with the fragment."""
+    if kind not in _RESTORERS:
+        raise RestoreError(
+            "cannot merge a patch into this file: shrink merges patches only into Python, "
+            "JavaScript, HTML and CSS; ask for the whole file as '## File:'"
+        )
+    try:
+        if kind == "python":
+            ast.parse(original)
+        elif kind == "js":
+            web.lex_js(original)
+    except (SyntaxError, ValueError) as exc:
+        raise RestoreError(
+            f"the current file does not parse ({exc}), so a patch cannot be merged into it"
+        ) from None
+
+
 def restore(
     original: str | None,
     answer: str,
@@ -1349,12 +1436,18 @@ def restore(
         except (SyntaxError, ValueError):
             text = answer
     views = views_of(original, path) if original is not None else []
-    if original is not None and _norm(text) in {_norm(view) for view in views}:
+    unchanged = {_norm(view) for view in [*views, *([] if shown is None else [shown])]}
+    if original is not None and (_norm(text) in unchanged or _norm(answer) in unchanged):
         text = original  # the file as it was shown: nothing changed
     else:
+        if partial and original is not None:
+            _require_mergeable(original, kind)
         restorer = _RESTORERS.get(kind or "")
         if restorer is not None:
-            text = restorer(original, text, report, views, partial or shown is not None)
+            # With a view nothing may be removed either; HTML has no names to merge
+            # a whole page by, so there only a real patch is merged.
+            additive = partial or (shown is not None and kind != "html")
+            text = restorer(original, text, report, views, additive)
         rejector = _REJECTORS.get(kind or "")
         if rejector is not None and shown is not None and original is not None:
             text = rejector(original, text, shown, report)

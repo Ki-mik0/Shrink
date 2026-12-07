@@ -43,7 +43,8 @@ class RequestShrinker:
         self._translate = translate
         self._count = count or (lambda text: (len(text) + 3) // 4)
         self._cache: OrderedDict[str, tuple[str, int, int]] = OrderedDict()
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()  # guards the cache
+        self._translating = threading.Lock()  # one translation at a time
 
     def process(
         self, path: str, body: bytes, content_encoding: str = ""
@@ -53,9 +54,12 @@ class RequestShrinker:
         if api is None or not body or content_encoding.strip().lower() not in ("", "identity"):
             return body, None
         try:
-            data = json.loads(body)
-        except (ValueError, UnicodeDecodeError):
+            return self._process(api, body)
+        except Exception:  # fail-open, whatever the body: the request must go through
             return body, None
+
+    def _process(self, api: str, body: bytes) -> tuple[bytes, Saving | None]:
+        data = json.loads(body)
         if not isinstance(data, dict):
             return body, None
         totals = [0, 0, 0]  # blocks, before, after
@@ -70,8 +74,7 @@ class RequestShrinker:
 
         if not rewrite_request(api, data, rewrite):
             return body, None
-        out = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-        return out, Saving(api, totals[0], totals[1], totals[2])
+        return _encode(data), Saving(api, totals[0], totals[1], totals[2])
 
     def _rewrite(self, text: str, kind: str) -> tuple[str, int, int]:
         key = hashlib.sha1(f"{kind}\0{text}".encode("utf-8", "surrogatepass")).hexdigest()
@@ -80,22 +83,32 @@ class RequestShrinker:
             if hit is not None:
                 self._cache.move_to_end(key)
                 return hit
-            new = self._compress(text, kind)
-            result = (new, self._count(text), self._count(new)) if new != text else (text, 0, 0)
-            self._cache[key] = result
+        # compressed outside the lock: parallel requests do not wait for each other
+        new = self._compress(text, kind)
+        result = (new, self._count(text), self._count(new)) if new != text else (text, 0, 0)
+        with self._lock:
+            result = self._cache.setdefault(key, result)  # the first answer stays
             if len(self._cache) > CACHE_SIZE:
                 self._cache.popitem(last=False)
-            return result
+        return result
 
     def _compress(self, text: str, kind: str) -> str:
         try:
             if kind == "tool":
                 return _compress_tool_output(text, self._level)
             if kind == "user" and self._translate is not None:
-                return self._translate.compress(Document(text), self._level).text
+                with self._translating:
+                    return self._translate.compress(Document(text), self._level).text
         except Exception:  # fail-open: the agent gets the original text
             return text
         return text
+
+
+def _encode(data: dict[str, Any]) -> bytes:
+    try:
+        return json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    except UnicodeEncodeError:  # a lone surrogate (output cut inside an emoji): escape it
+        return json.dumps(data, separators=(",", ":")).encode("ascii")
 
 
 def _compress_tool_output(text: str, level: int) -> str:

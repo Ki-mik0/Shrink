@@ -8,7 +8,9 @@ blocks, ``system`` and tool definitions are never touched):
 * ``user``: what the user typed (only translated, with ``--translate``).
 
 Results of tools that read or edit files are left alone: the agent edits a
-file by quoting what it saw, and a shortened copy would make that fail.
+file by quoting what it saw, and a shortened copy would make that fail. The
+same holds for shell commands that print files (``cat``, ``sed -n``), which is
+how some agents read them (:func:`reads_files`).
 
 Supported request bodies: Anthropic Messages (``/v1/messages``, also
 ``count_tokens``), OpenAI Responses (``/responses``) and Chat Completions
@@ -17,14 +19,95 @@ Supported request bodies: Anthropic Messages (``/v1/messages``, also
 
 from __future__ import annotations
 
+import json
 import re
+import shlex
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import Any
 
 #: rewrite(text, kind, tool_name) -> new text (the same object when unchanged)
 Rewrite = Callable[[str, str, str | None], str]
 
 READ_LIKE = re.compile(r"read|view|open|cat\b|edit|write|notebook|str_replace|patch", re.I)
+#: Programs whose output is the content of a file.
+_READERS = frozenset(
+    {"cat", "head", "tail", "nl", "less", "more", "bat", "type", "get-content", "gc", "apply_patch"}
+)
+_SHELLS = frozenset({"sh", "bash", "zsh", "dash", "cmd", "powershell", "pwsh"})
+_RUN_FLAGS = frozenset({"-c", "-lc", "-ic", "/c", "-command"})
+_ASSIGNMENT = re.compile(r"\w+=")
+
+
+@dataclass(frozen=True)
+class _Call:
+    """What a tool result answers: the tool's name and, for a shell, its command."""
+
+    name: str
+    command: str | list[str] | None = None
+
+
+def _call(name: object, arguments: object) -> _Call:
+    """``arguments``: the tool input, as an object or as the JSON text of one."""
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            arguments = None
+    command = None
+    if isinstance(arguments, dict):
+        command = arguments.get("command") or arguments.get("cmd")
+    if isinstance(command, list):
+        command = [str(part) for part in command]
+    elif not isinstance(command, str):
+        command = None
+    return _Call(str(name), command)
+
+
+def reads_files(command: str | list[str]) -> bool:
+    """Does a shell command print file contents? When in doubt, yes: leaving a
+    result alone only costs some saving."""
+    try:
+        if isinstance(command, list):
+            return _runs_reader(command)
+        return any(_runs_reader(part) for line in command.splitlines() for part in _commands(line))
+    except (ValueError, RecursionError):  # unbalanced quotes and the like
+        return True
+
+
+def _commands(line: str) -> list[list[str]]:
+    """The commands of a shell line that are not fed by a pipe (``pytest | tail``
+    only shortens pytest's output; ``cat a | head`` still prints a file)."""
+    lexer = shlex.shlex(line, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    found: list[list[str]] = [[]]
+    piped = False
+    for token in lexer:
+        if token and set(token) <= set("();<>|&"):
+            piped = token in ("|", "|&")
+            found.append([])
+        elif not piped:
+            found[-1].append(token)
+    return found
+
+
+def _runs_reader(words: list[str]) -> bool:
+    while words and _ASSIGNMENT.match(words[0]):
+        words = words[1:]
+    if not words:
+        return False
+    program = words[0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
+    arguments = words[1:]
+    if program in _SHELLS:
+        for i, word in enumerate(arguments[:-1]):
+            if word.lower() in _RUN_FLAGS:
+                return reads_files(arguments[i + 1])
+        return False
+    if program == "sed":
+        return "-n" in arguments
+    if program == "awk":
+        return any("NR" in word for word in arguments)
+    return program in _READERS
 
 
 def api_of(path: str) -> str | None:
@@ -48,15 +131,19 @@ def rewrite_request(api: str, body: dict[str, Any], rewrite: Rewrite) -> bool:
     return walkers[api](body, rewrite)
 
 
-def _skipped(tool: str | None) -> bool:
-    return tool is not None and READ_LIKE.search(tool) is not None
+def _skipped(call: _Call | None) -> bool:
+    if call is None:
+        return False
+    if READ_LIKE.search(call.name) is not None:
+        return True
+    return call.command is not None and reads_files(call.command)
 
 
-def _set(holder: dict[str, Any], key: str, kind: str, tool: str | None, rewrite: Rewrite) -> bool:
+def _set(holder: dict[str, Any], key: str, kind: str, tool: _Call | None, rewrite: Rewrite) -> bool:
     value = holder.get(key)
     if not isinstance(value, str) or (kind == "tool" and _skipped(tool)):
         return False
-    new = rewrite(value, kind, tool)
+    new = rewrite(value, kind, None if tool is None else tool.name)
     if new == value:
         return False
     holder[key] = new
@@ -67,7 +154,7 @@ def _text_blocks(
     holder: dict[str, Any],
     key: str,
     kind: str,
-    tool: str | None,
+    tool: _Call | None,
     rewrite: Rewrite,
     *,
     types: set[str],
@@ -91,12 +178,12 @@ def _anthropic(body: dict[str, Any], rewrite: Rewrite) -> bool:
     messages = body.get("messages")
     if not isinstance(messages, list):
         return False
-    tools: dict[str, str] = {}
+    tools: dict[str, _Call] = {}
     for message in messages:
         if isinstance(message, dict) and message.get("role") == "assistant":
             for block in message.get("content") or []:
                 if isinstance(block, dict) and block.get("type") in ("tool_use", "server_tool_use"):
-                    tools[str(block.get("id"))] = str(block.get("name"))
+                    tools[str(block.get("id"))] = _call(block.get("name"), block.get("input"))
     changed = False
     for message in messages:
         if not isinstance(message, dict) or message.get("role") != "user":
@@ -126,7 +213,9 @@ def _openai_responses(body: dict[str, Any], rewrite: Rewrite) -> bool:
     if not isinstance(items, list):
         return False
     tools = {
-        str(item.get("call_id")): str(item.get("name") or item.get("type"))
+        str(item.get("call_id")): _call(
+            item.get("name") or item.get("type"), item.get("arguments") or item.get("action")
+        )
         for item in items
         if isinstance(item, dict) and str(item.get("type", "")).endswith("_call")
     }
@@ -147,13 +236,15 @@ def _openai_chat(body: dict[str, Any], rewrite: Rewrite) -> bool:
     messages = body.get("messages")
     if not isinstance(messages, list):
         return False
-    tools: dict[str, str] = {}
+    tools: dict[str, _Call] = {}
     for message in messages:
         if isinstance(message, dict) and message.get("role") == "assistant":
             for call in message.get("tool_calls") or []:
                 if isinstance(call, dict):
-                    name = (call.get("function") or {}).get("name")
-                    tools[str(call.get("id"))] = str(name)
+                    function = call.get("function") or {}
+                    tools[str(call.get("id"))] = _call(
+                        function.get("name"), function.get("arguments")
+                    )
     changed = False
     for message in messages:
         if not isinstance(message, dict):

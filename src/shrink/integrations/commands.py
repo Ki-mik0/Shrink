@@ -107,8 +107,9 @@ def wrap(  # noqa: PLR0917 - one parameter per Click option
       shrink wrap --port 8787            # proxy only; point any tool at it
 
     Only tool output (and, with --translate, your own text) is changed; results of
-    tools that read or edit files, system prompts and earlier assistant turns are
-    forwarded as they are.
+    tools that read or edit files (and of shell commands that print them, such as
+    cat or sed -n), system prompts and earlier assistant turns are forwarded as
+    they are.
     """
     from shrink.integrations.gain import GainLog
     from shrink.integrations.proxy import ShrinkProxy
@@ -124,10 +125,10 @@ def wrap(  # noqa: PLR0917 - one parameter per Click option
         only = frozenset(c.strip() for c in translate_from.split(",")) if translate_from else None
         translator = TranslateCompressor(only=only)
     shrinker = RequestShrinker(level=level, translate=translator, count=make_counter().count)
-    log = GainLog(agent=Path(command[0]).stem if command else api_name)
+    log = GainLog(agent=Path(command[0]).stem if command else api_name, persist=not no_log)
     target = _upstream(spec, upstream)
     try:
-        proxy = ShrinkProxy(target, shrinker, on_saving=None if no_log else log.record, port=port)
+        proxy = ShrinkProxy(target, shrinker, on_saving=log.record, port=port)
     except (OSError, ValueError) as exc:
         raise click.UsageError(f"cannot start the proxy: {exc}") from exc
     base = proxy.url + spec.suffix

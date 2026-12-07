@@ -199,6 +199,7 @@ class Planner:
 
 
 _QUESTION_END = re.compile(r"(?<=[.?!;])\s+|\n+")  # "a.b" in names has no space after the dot
+_BLANK_LINE = re.compile(r"\r?\n[ \t]*\r?\n")
 
 
 def query_relevance(chunks: list[str], query: str) -> list[float]:
@@ -236,5 +237,5 @@ def _chunks(index: int, doc: Document) -> list[_Chunk]:
             found = []
         if found:
             return [_Chunk(index, name, f"{label} {name} {source}") for name, source in found]
-    paragraphs = [part for part in doc.text.split("\n\n") if part.strip()]
+    paragraphs = [part for part in _BLANK_LINE.split(doc.text) if part.strip()]
     return [_Chunk(index, None, f"{label} {part}") for part in paragraphs or [doc.text]]

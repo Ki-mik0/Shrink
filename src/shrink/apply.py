@@ -6,7 +6,8 @@ The answer gives files as ``## File: <path>`` followed by a fenced code block
 For every file, what the model left out is put back from the file on disk
 (:mod:`shrink.restore`: patches, stub bodies, ``...`` gaps, compact
 indentation), the result is checked, and the file is written under ``--root``.
-A file that cannot be restored is not written; the exit code is then 1.
+If any file cannot be restored, nothing is written and the exit code is 1
+(``--keep-going`` writes the others). Each file is replaced in one step.
 
 ``--context`` takes the very text the model was given. A function it only saw
 as a stub then keeps the file's own code, even if the answer has a body for it:
@@ -22,10 +23,12 @@ from __future__ import annotations
 
 import difflib
 import re
+import shutil
 import sys
+import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TextIO
 
 import click
@@ -43,6 +46,7 @@ from shrink.splitting.factory import AUTO, make_splitter
 
 EXIT_OK = 0
 EXIT_FAILED = 1
+BOM = "\ufeff"
 
 
 _HEADING = re.compile(r"(?m)^## (File|Patch): (\S[^\n]*?)[ \t]*$")
@@ -58,6 +62,13 @@ class Section:
     partial: bool = False  # "## Patch:"
 
 
+def normalize_path(path: str) -> str:
+    """One spelling per file (``./a\\b.py`` is ``a/b.py``), so that the answer, the
+    context and the repository name it the same way."""
+    path = path.strip().replace("\\", "/")
+    return PurePosixPath(path).as_posix() if path else ""
+
+
 def answer_sections(text: str) -> list[Section]:
     """Every ``## File:`` and ``## Patch:`` block, in order. A patch may hold
     several code blocks (an import, then lines for inside a function); each
@@ -69,7 +80,7 @@ def answer_sections(text: str) -> list[Section]:
     for heading, end in zip(headings, ends, strict=True):
         body = text[heading.end() : end]
         blocks = [match.group(2) for match in _BLOCK.finditer(body)]
-        path = heading.group(2).strip().strip("`").replace("\\", "/")
+        path = normalize_path(heading.group(2).strip().strip("`"))
         if heading.group(1) == "File":
             found += [Section(path, blocks[0])] if blocks else []
         else:
@@ -86,7 +97,9 @@ def context_files(text: str) -> dict[str, str]:
     """``{path: text}`` of the packed context shrink wrote for the model."""
     lines = _without_trailer(text.replace("\r\n", "\n").splitlines(keepends=True))
     docs = make_splitter(AUTO, None).split(lines)
-    return {doc.path.replace("\\", "/"): doc.text for doc in docs if doc.path is not None}
+    return {
+        normalize_path(doc.path): doc.text.removeprefix(BOM) for doc in docs if doc.path is not None
+    }
 
 
 def _without_trailer(lines: list[str]) -> list[str]:
@@ -153,19 +166,72 @@ def safe_target(root: Path, path: str) -> Path | None:
     return target
 
 
-def _read(path: Path) -> tuple[str | None, str]:
-    """The file's text with LF line breaks, and the line break it used."""
+@dataclass(frozen=True)
+class _File:
+    text: str | None  # LF line breaks, no byte order mark; None: no such file
+    newline: str = "\n"
+    bom: str = ""
+
+    def encode(self, text: str) -> bytes:
+        """``text`` the way this file was written."""
+        return (self.bom + text.replace("\n", self.newline)).encode("utf-8")
+
+
+def _read(path: Path) -> _File:
     if not path.is_file():
-        return None, "\n"
+        return _File(None)
     raw = path.read_bytes().decode("utf-8")
+    bom = BOM if raw.startswith(BOM) else ""
+    raw = raw.removeprefix(bom)
     newline = "\r\n" if "\r\n" in raw else "\n"
-    return raw.replace("\r\n", "\n"), newline
+    return _File(raw.replace("\r\n", "\n"), newline, bom)
+
+
+def _write(files: list[tuple[Path, bytes]]) -> None:
+    """Replace every target: all the new contents are on disk before the first one
+    is moved into place, and each move is a single step."""
+    staged: list[tuple[Path, Path]] = []
+    try:
+        for target, data in files:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            temporary = target.with_name(f".{target.name}.{uuid.uuid4().hex[:8]}.tmp")
+            staged.append((temporary, target))
+            temporary.write_bytes(data)
+            if target.exists():
+                shutil.copymode(target, temporary)
+        for temporary, target in staged:
+            temporary.replace(target)
+    finally:
+        for temporary, _ in staged:
+            temporary.unlink(missing_ok=True)
 
 
 def _line(report: Report, path: str) -> str:
     mark = {"new": "A", "changed": "M", "unchanged": "="}[report.status]
     details = report.describe()
     return f"{mark} {path}" + (f"  ({details})" if details else "")
+
+
+def _commit(changes: list[tuple[Path, bytes]], errors: list[str], keep_going: bool) -> None:
+    """Write the merged files: all of them, or none while ``errors`` stand."""
+    if errors and not keep_going:
+        errors.append("nothing written; fix the answer, or use --keep-going to write the rest")
+        return
+    try:
+        _write(changes)
+    except OSError as exc:
+        errors.append(f"cannot write: {exc}")
+
+
+def _print_diff(out: TextIO, path: str, old: str, new: str) -> None:
+    out.writelines(
+        difflib.unified_diff(
+            old.splitlines(keepends=True),
+            new.splitlines(keepends=True),
+            f"a/{path}",
+            f"b/{path}",
+        )
+    )
 
 
 def apply_answer(
@@ -175,8 +241,10 @@ def apply_answer(
     dry_run: bool = False,
     diff: TextIO | None = None,
     context: str | None = None,
+    keep_going: bool = False,
 ) -> tuple[list[Report], list[str]]:
-    """Restore and write every file of an answer; returns the reports and the errors."""
+    """Restore and write every file of an answer; returns the reports and the errors.
+    With an error nothing is written, unless ``keep_going``."""
     errors: list[str] = []
     sections = []
     for section in answer_sections(text):
@@ -184,21 +252,22 @@ def apply_answer(
             errors.append(f"{section.path}: outside the repository, skipped")
         else:
             sections.append(section)
-    originals: dict[str, tuple[str | None, str]] = {}
+    originals: dict[str, _File] = {}
 
     def read(path: str) -> str | None:
         if path not in originals:
             originals[path] = _read(root / path)
-        return originals[path][0]
+        return originals[path].text
 
     shown = None if context is None else context_files(context)
     merged, failed = merge_sections(sections, read, shown)
     errors += [f"{path}: {why}" for path, why in failed.items()]
     reports: list[Report] = []
+    changes: list[tuple[Path, bytes]] = []
     for path, result in merged.items():
         if path in failed:
             continue
-        original, newline = originals[path]
+        original = originals[path].text
         report = result.report
         if original is not None:
             report.status = "unchanged" if result.text == original else "changed"
@@ -206,20 +275,14 @@ def apply_answer(
             report.status = "new"
         reports.append(report)
         messages.info(_line(report, path))
-        if diff is not None and result.text != (original or ""):
-            diff.writelines(
-                difflib.unified_diff(
-                    (original or "").splitlines(keepends=True),
-                    result.text.splitlines(keepends=True),
-                    f"a/{path}",
-                    f"b/{path}",
-                )
-            )
-        if dry_run or report.status == "unchanged":
-            continue
-        target = root / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(result.text.replace("\n", newline).encode("utf-8"))
+        if diff is not None:
+            _print_diff(diff, path, original or "", result.text)
+        if report.status != "unchanged":
+            target = safe_target(root, path)
+            assert target is not None  # checked above
+            changes.append((target, originals[path].encode(result.text)))
+    if changes and not dry_run:
+        _commit(changes, errors, keep_going)
     return reports, errors
 
 
@@ -240,13 +303,26 @@ def apply_answer(
 )
 @click.option("--dry-run", is_flag=True, help="Show what would change; write nothing.")
 @click.option("--diff", is_flag=True, help="Print a unified diff of every change to stdout.")
-def command(answer: TextIO, root: Path, context: TextIO | None, dry_run: bool, diff: bool) -> int:
+@click.option(
+    "--keep-going",
+    is_flag=True,
+    help="Write the files that could be merged even if others could not.",
+)
+def command(  # noqa: PLR0917 - one parameter per Click option
+    answer: TextIO,
+    root: Path,
+    context: TextIO | None,
+    dry_run: bool,
+    diff: bool,
+    keep_going: bool,
+) -> int:
     """Write the files of a model's answer, filling in what it left out.
 
     ANSWER is a file with `## File: <path>` or `## Patch: <path>` sections
     (default: stdin). Patches, stub bodies (`...`, `{/* ... */}`), `...` gaps and
     compact indentation (`shrink --patch --dedent`) are merged with the files
-    under --root.
+    under --root. Patches are merged into Python, JavaScript, HTML and CSS only.
+    If any file cannot be merged, nothing is written.
     """
     text = answer.read()
     reports, errors = apply_answer(
@@ -255,6 +331,7 @@ def command(answer: TextIO, root: Path, context: TextIO | None, dry_run: bool, d
         dry_run=dry_run,
         diff=sys.stdout if diff else None,
         context=None if context is None else context.read(),
+        keep_going=keep_going,
     )
     reverted = [f"{r.path}:{name}" for r in reports for name in r.reverted]
     if reverted:

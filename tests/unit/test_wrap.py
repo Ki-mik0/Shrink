@@ -15,7 +15,7 @@ from click.testing import CliRunner
 
 from shrink.cli import main
 from shrink.integrations import commands
-from shrink.integrations.adapters import api_of, rewrite_request
+from shrink.integrations.adapters import api_of, reads_files, rewrite_request
 from shrink.integrations.gain import GainLog, gain_path, load, report, summary_json
 from shrink.integrations.proxy import ShrinkProxy
 from shrink.integrations.shrinker import RequestShrinker, Saving
@@ -505,3 +505,114 @@ def test_wrap_bad_port_is_reported(capfd: pytest.CaptureFixture[str]) -> None:
     finally:
         blocker.server_close()
     assert "cannot start the proxy" in capfd.readouterr().err
+
+
+# ------------------------------------------------------------------ fail-open
+
+
+def test_a_lone_surrogate_does_not_break_the_request() -> None:
+    body = request(bash_body(NOISY + chr(0xD83D)))
+    out, saving = RequestShrinker(count=len).process("/v1/messages", body)
+    assert saving is not None
+    sent = json.loads(out.decode("utf-8"))["messages"][1]["content"][0]["content"]
+    assert sent.endswith(chr(0xD83D)) and ESC not in sent
+
+
+def test_a_body_too_deep_to_read_is_forwarded() -> None:
+    body = b'{"messages": ' + b"[" * 100_000 + b"]" * 100_000 + b"}"
+    assert RequestShrinker().process("/v1/messages", body) == (body, None)
+
+
+def test_a_dropped_connection_is_silent(capfd: pytest.CaptureFixture[str]) -> None:
+    server = ShrinkProxy("http://127.0.0.1:9", RequestShrinker())
+    try:
+        for error in (ConnectionResetError(), BrokenPipeError(), KeyError("odd")):
+            try:
+                raise error
+            except Exception:
+                server._server.handle_error(None, ("127.0.0.1", 1))
+    finally:
+        server.stop()
+    err = capfd.readouterr().err
+    assert "Traceback" not in err
+    assert err.count("proxy: a request failed") == 1 and "KeyError" in err
+
+
+@pytest.mark.parametrize(
+    ("command", "reads"),
+    [
+        ("cat app.py", True),
+        ("cd src && sed -n '1,80p' a.py", True),
+        ("awk 'NR<20' a.py", True),
+        ("cat a.py | head -5", True),
+        ("LANG=C /usr/bin/head -n 3 a.py", True),
+        (["bash", "-lc", "nl -ba a.py"], True),
+        ("powershell -Command 'Get-Content a.py'", True),
+        ("echo 'unbalanced", True),
+        ("pytest -q", False),
+        ("pytest -q | tail -20", False),
+        ("sed 's/a/b/' log.txt", False),
+        (["git", "status"], False),
+        (["bash", "-lc", "npm test && echo done"], False),
+        ("", False),
+    ],
+)
+def test_reads_files(command: str | list[str], reads: bool) -> None:
+    assert reads_files(command) is reads
+
+
+def codex_body(calls: list[dict[str, Any]]) -> dict[str, Any]:
+    items: list[dict[str, Any]] = []
+    for number, call in enumerate(calls):
+        items.append({**call, "call_id": str(number)})
+        items.append({"type": "function_call_output", "call_id": str(number), "output": "out"})
+    return {"input": items}
+
+
+def test_files_printed_through_a_shell_are_not_compressed() -> None:
+    body = codex_body(
+        [
+            {"type": "function_call", "name": "exec_command", "arguments": '{"cmd": "cat app.py"}'},
+            {"type": "function_call", "name": "exec_command", "arguments": '{"cmd": "pytest -q"}'},
+            {"type": "local_shell_call", "action": {"command": ["bash", "-lc", "cat a.py"]}},
+            {"type": "function_call", "name": "shell", "arguments": "not json"},
+        ]
+    )
+    assert rewrite_request("openai-responses", body, upper)
+    assert [item["output"] for item in body["input"][1::2]] == ["out", "OUT", "out", "OUT"]
+
+
+def test_claude_bash_reading_a_file_is_left_alone() -> None:
+    body = bash_body(NOISY)
+    body["messages"][0]["content"][0]["input"] = {"command": "cat results.log"}
+    assert not rewrite_request("anthropic", body, upper)
+    chat: dict[str, Any] = {
+        "messages": [
+            {
+                "role": "assistant",
+                "tool_calls": [
+                    {"id": "x", "function": {"name": "run", "arguments": '{"command": "cat a"}'}}
+                ],
+            },
+            {"role": "tool", "tool_call_id": "x", "content": "out"},
+        ]
+    }
+    assert not rewrite_request("openai-chat", chat, upper)
+
+
+def test_counting_tokens_is_not_a_saving(
+    upstream: Upstream, proxy: tuple[ShrinkProxy, list[Saving]]
+) -> None:
+    server, savings = proxy
+    call(server.url, "POST", "/v1/messages/count_tokens?beta=true", request(bash_body(NOISY)))
+    assert ESC not in upstream.requests[-1]["body"].decode()
+    assert savings == []
+
+
+def test_no_log_still_counts_the_session(
+    upstream: Upstream, capfd: pytest.CaptureFixture[str]
+) -> None:
+    args = ["wrap", "--no-log", "--api", "anthropic", "--upstream", upstream.url]
+    assert main([*args, sys.executable, "-c", CHILD]) == 3
+    assert "session: 1 request(s) shortened" in capfd.readouterr().err
+    assert load() == []

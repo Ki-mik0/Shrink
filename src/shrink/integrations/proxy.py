@@ -14,6 +14,7 @@ is used. The proxy listens on the loopback interface only.
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import json
 import socket
@@ -23,6 +24,7 @@ from collections.abc import Callable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
+from shrink import messages
 from shrink.integrations.shrinker import RequestShrinker, Saving
 
 UPSTREAM_TIMEOUT = 900  # seconds; long thinking pauses are covered by upstream pings
@@ -53,6 +55,13 @@ class _Server(ThreadingHTTPServer):
         if sys.platform == "win32" and hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
             self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         super().server_bind()
+
+    def handle_error(self, request: object, client_address: object) -> None:
+        """No traceback: stderr is shared with the agent's screen."""
+        error = sys.exc_info()[1]
+        if isinstance(error, (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)):
+            return  # the agent gave up on the request (Esc), nothing is wrong
+        messages.warn(f"proxy: a request failed ({type(error).__name__}: {error})")
 
 
 class ShrinkProxy:
@@ -118,8 +127,11 @@ class ShrinkProxy:
 
     def shrink(self, path: str, body: bytes, encoding: str) -> bytes:
         new, saving = self._shrinker.process(path, body, encoding)
-        if saving is not None and self._on_saving is not None:
-            self._on_saving(saving)
+        # counting tokens is shortened like the real request, but saves nothing
+        counting = path.split("?", 1)[0].rstrip("/").endswith("/count_tokens")
+        if saving is not None and self._on_saving is not None and not counting:
+            with contextlib.suppress(OSError):  # a full disk must not stop the request
+                self._on_saving(saving)
         return new
 
 

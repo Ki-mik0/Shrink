@@ -19,7 +19,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from shrink.compressors.base import Step, check_level
+from shrink.compressors.base import Step, check_level, level_failed
 from shrink.document import Document
 
 HELP = """\
@@ -694,7 +694,12 @@ class WebCompressor:
         steps: list[Step] = []
         text = doc.text
         for k in range(1, level + 1):
-            new = compress(doc.text, k)
+            try:
+                new = compress(doc.text, k)
+            except Exception as exc:
+                if not steps:
+                    raise
+                raise level_failed(self.name, k, steps, exc) from exc
             if len(new) <= len(text):  # guard: a step never makes the file longer
                 text = new
             steps.append(Step(STEP_NAMES[k], doc.with_text(text)))

@@ -24,7 +24,8 @@ Logs, test runs and build output.
                      dates), then merge repeats again; a block of 2-8 lines that
                      repeats back to back is kept once, followed by
                      `[previous N lines xM]`
-  level 3  skeleton  + drop DEBUG, TRACE, VERBOSE and INFO lines; each dropped run
+  level 3  skeleton  + drop DEBUG, TRACE, VERBOSE and INFO lines (the level at the
+                     start, or a field such as `- INFO -` or `[main] INFO`); each dropped run
                      leaves `[N lines dropped]` (a run shorter than that
                      marker is kept)
 
@@ -48,6 +49,15 @@ _TIMESTAMP = re.compile(rf"^(?:\[{_STAMP}\]|\({_STAMP}\)|{_STAMP})(?:\s*[-|:]\s*
 _LOW_LEVEL = re.compile(
     r"^\W{0,3}(?:DEBUG|TRACE|VERBOSE|INFO)\b|\blevel=(?:debug|trace|info)\b",
 )
+# The level as a field further along the line: ``app - INFO - ...``, ``a | INFO | ...``,
+# ``[main] INFO ...``, ``app [INFO] ...``. Only upper case, only near the start.
+_LOW = r"(?:DEBUG|TRACE|VERBOSE|INFO)"
+_LEVEL_FIELD = re.compile(
+    rf"\s-\s+{_LOW}\s+-\s|\|\s*{_LOW}\s*\||^(?:\[[^\]]*\]\s*)+{_LOW}\s|\[{_LOW}\s*\]"
+)
+_FIELD_WINDOW = 80
+# Any of these before the field: the line is about a problem, keep it.
+_PROBLEM = re.compile(r"warn|error|fatal|critical|fail|exception", re.IGNORECASE)
 _REPEAT_MARK = re.compile(r" \[x\d+\]$")
 
 
@@ -177,13 +187,20 @@ def _drop_low_level(lines: list[str]) -> list[str]:
         run.clear()
 
     for line in lines:
-        if line and _LOW_LEVEL.search(line):
+        if line and _is_low_level(line):
             run.append(line)
             continue
         flush()
         out.append(line)
     flush()
     return out
+
+
+def _is_low_level(line: str) -> bool:
+    if _LOW_LEVEL.search(line):
+        return True
+    field = _LEVEL_FIELD.search(line[:_FIELD_WINDOW])
+    return field is not None and not _PROBLEM.search(line[: field.end()])
 
 
 def looks_like_log(text: str) -> bool:

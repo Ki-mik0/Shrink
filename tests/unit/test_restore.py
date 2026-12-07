@@ -437,3 +437,56 @@ def test_fragment_keeps_relative_depth_and_inserts_before_an_anchor() -> None:
     )
     first = " setup()\n return x\n"
     assert insert_fragment(original, first).endswith("    setup()\n    return x\n")
+
+
+TWINS = """\
+function save() {
+  const done = () => {
+    return "saved";
+  };
+  return done;
+}
+
+function drop() {
+  const done = () => {
+    return "dropped";
+  };
+  return done;
+}
+
+class Store {
+  reset = () => {
+    return 1;
+  };
+}
+
+class Cache {
+  reset = () => {
+    return 2;
+  };
+}
+"""
+
+
+def test_functions_with_one_name_get_their_own_bodies() -> None:
+    stubbed = TWINS
+    for body in ('return "saved";', 'return "dropped";', "return 1;", "return 2;"):
+        stubbed = stubbed.replace(body, "/* ... */")
+    result = restore(TWINS, stubbed, "twins.js")
+    assert result.text == TWINS
+    assert result.report.unresolved == []
+
+
+def test_twins_that_cannot_be_told_apart_are_left_as_stubs() -> None:
+    original = "items.map((x) => { return 1; });\nitems.map((x) => { return 2; });\n"
+    answer = "items.map((x) => {/* ... */});\n"
+    result = restore(original, answer, "a.js")
+    assert "return" not in result.text
+    assert len(result.report.unresolved) == 1
+
+
+def test_invented_bodies_are_rejected_for_the_right_twin() -> None:
+    invented = TWINS.replace('return "dropped";', 'return "guess";')
+    result = restore(TWINS, invented, "twins.js", shown=view(TWINS, "twins.js"))
+    assert '"guess"' not in result.text and '"saved"' in result.text
+    assert result.text.count('"dropped"') == 1

@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator, Sequence
 from typing import TYPE_CHECKING, Protocol
 
 from shrink import messages
-from shrink.compressors.base import Compressor, Step, Traceable
+from shrink.compressors.base import Compressor, PartialResult, Step, Traceable
 from shrink.document import Document
 from shrink.splitting.documents import Splitter
 
@@ -109,12 +109,18 @@ class Pipeline:
                 steps = self._compressor.trace(doc, level)
                 return (steps[-1].after if steps else doc), steps
             return self._compressor.compress(doc, level), []
+        except PartialResult as partial:
+            for reason in partial.reasons:
+                self._warn_once(f"{doc.label}: {reason}")
+            return partial.doc, partial.steps if want_steps else []
         except Exception as exc:  # fail-open: a bad file must not break the pipe
-            message = (
+            self._warn_once(
                 f"{doc.label}: {self._compressor.name} mode failed "
                 f"({type(exc).__name__}: {exc}); passed through unchanged"
             )
-            if message not in self._warned:  # a planner may try several levels
-                self._warned.add(message)
-                self._warn(message)
             return doc, []
+
+    def _warn_once(self, message: str) -> None:
+        if message not in self._warned:  # a planner may try several levels
+            self._warned.add(message)
+            self._warn(message)

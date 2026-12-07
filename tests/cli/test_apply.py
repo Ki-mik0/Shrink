@@ -25,6 +25,7 @@ from shrink.brief import (
     notes_document,
 )
 from shrink.cli import cli
+from shrink.compressors.auto import AutoCompressor
 from shrink.compressors.keep import KeepCompressor
 from shrink.document import Document
 
@@ -281,3 +282,99 @@ def test_fragment_without_an_anchor_fails(repo: Path) -> None:
     lost = f"## Patch: app/main.py\n{FENCE}python\n    print('where?')\n{FENCE}\n"
     reports, errors = apply_answer(lost, repo)
     assert reports == [] and "has no place" in errors[0]
+
+
+def section(kind: str, path: str, language: str, body: str) -> str:
+    return f"## {kind}: {path}\n{FENCE}{language}\n{body}{FENCE}\n"
+
+
+@pytest.mark.parametrize("name", ["requirements.txt", "package.json", "notes.md", "app.ts"])
+def test_a_patch_never_replaces_a_file_shrink_cannot_merge(tmp_path: Path, name: str) -> None:
+    (tmp_path / name).write_text("old\ncontent\n", encoding="utf-8")
+    reports, errors = apply_answer(section("Patch", name, "", "new line\n"), tmp_path)
+    assert reports == [] and "cannot merge a patch" in errors[0]
+    assert (tmp_path / name).read_text(encoding="utf-8") == "old\ncontent\n"
+
+
+@pytest.mark.parametrize(
+    ("name", "old", "new"),
+    [
+        ("broken.py", "def broken(:\n    pass\n", "def f():\n    return 1\n"),
+        ("broken.js", "const a = 'open\n", "function f() { return 1; }\n"),
+    ],
+)
+def test_a_patch_into_an_unreadable_file_fails(
+    tmp_path: Path, name: str, old: str, new: str
+) -> None:
+    (tmp_path / name).write_text(old, encoding="utf-8")
+    _, errors = apply_answer(section("Patch", name, "", new), tmp_path)
+    assert "does not parse" in errors[0]
+    assert (tmp_path / name).read_text(encoding="utf-8") == old
+
+
+def test_a_patch_merges_into_a_file_with_a_byte_order_mark(repo: Path) -> None:
+    target = repo / "app" / "main.py"
+    target.write_bytes(b"\xef\xbb\xbf" + MAIN.encode("utf-8"))
+    _, errors = apply_answer(
+        section("Patch", "app/main.py", "python", "def extra():\n return 1\n"), repo
+    )
+    assert errors == []
+    data = target.read_bytes()
+    assert data.startswith(b"\xef\xbb\xbf") and data.count(b"\xef\xbb\xbf") == 1
+    assert b"def create_app():" in data and b"def extra():" in data
+
+
+def test_an_html_patch_does_not_replace_a_template(tmp_path: Path) -> None:
+    page = '<nav id="top">a</nav>\n<main>body</main>\n'
+    (tmp_path / "part.html").write_text(page, encoding="utf-8")
+    answer = section("Patch", "part.html", "html", '<nav id="top">b</nav>\n')
+    assert apply_answer(answer, tmp_path)[1] == []
+    assert (tmp_path / "part.html").read_text(encoding="utf-8") == page.replace(">a<", ">b<")
+
+
+def test_the_view_of_a_data_file_sent_back_changes_nothing(tmp_path: Path) -> None:
+    original = '{"items": [' + ", ".join(str(n) for n in range(40)) + "]}\n"
+    (tmp_path / "data.json").write_text(original, encoding="utf-8")
+    shown = AutoCompressor().compress(Document(original, path="data.json"), 2).text
+    context = f"data.json\n---\n{shown}\n---\n"
+    reports, errors = apply_answer(
+        section("File", "data.json", "json", shown + "\n"), tmp_path, context=context
+    )
+    assert errors == [] and reports[0].status == "unchanged"
+    assert (tmp_path / "data.json").read_text(encoding="utf-8") == original
+
+
+def test_one_failed_file_writes_nothing(repo: Path, runner: CliRunner) -> None:
+    answer = ANSWER + section("File", "app/bad.py", "python", "def broken(:\n")
+    result = runner.invoke(command, ["--root", str(repo)], input=answer)
+    assert result.exit_code == 1 and "nothing written" in result.stderr
+    assert (repo / "app" / "main.py").read_text(encoding="utf-8") == MAIN
+    assert not (repo / "app" / "routers").exists()
+
+    result = runner.invoke(command, ["--root", str(repo), "--keep-going"], input=answer)
+    assert result.exit_code == 1 and "nothing written" not in result.stderr
+    assert (repo / "app" / "routers" / "auth.py").is_file()
+    assert not list(repo.rglob("*.tmp"))
+
+
+def test_a_write_that_fails_leaves_no_temporary_files(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(self: Path, target: Path) -> Path:
+        raise PermissionError("locked")
+
+    monkeypatch.setattr(Path, "replace", refuse)
+    _, errors = apply_answer(ANSWER, repo)
+    assert "cannot write" in errors[-1]
+    assert (repo / "app" / "main.py").read_text(encoding="utf-8") == MAIN
+    assert not list(repo.rglob("*.tmp"))
+
+
+@pytest.mark.parametrize("shown_as", ["./app/main.py", "app\\main.py", "app/main.py"])
+def test_the_guard_does_not_depend_on_how_a_path_is_spelled(repo: Path, shown_as: str) -> None:
+    shown = AutoCompressor().compress(Document(MAIN, path="app/main.py"), 3).text
+    context = f"{shown_as}\n---\n{shown}\n---\n"
+    answer = section("File", "./app/main.py", "python", 'def build():\n return "invented"\n')
+    reports, errors = apply_answer(answer, repo, context=context)
+    assert errors == [] and reports[0].reverted == ["build"]
+    assert "invented" not in (repo / "app" / "main.py").read_text(encoding="utf-8")

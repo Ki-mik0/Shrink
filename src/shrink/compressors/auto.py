@@ -41,7 +41,7 @@ def is_python(doc: Document) -> bool:
     if doc.path is not None:
         return doc.path.lower().endswith(PYTHON_EXTENSIONS)
     try:
-        tree = ast.parse(doc.text)
+        tree = ast.parse(doc.text.removeprefix("\ufeff"))
     except (SyntaxError, ValueError):
         return False
     return any(isinstance(node, _DEFINITIONS) for node in tree.body)

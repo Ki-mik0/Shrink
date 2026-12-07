@@ -233,8 +233,12 @@ class TranslateCompressor:
 
 
 def _applies(doc: Document) -> bool:
+    """Prose and logs only: source code in any language and diffs stay as written."""
     from shrink.compressors.auto import choose_mode
+    from shrink.compressors.text import is_code_path, is_verbatim
 
+    if is_code_path(doc.path) or is_verbatim(doc):
+        return False
     return choose_mode(doc) in ("text", "log")
 
 

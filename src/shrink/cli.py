@@ -432,7 +432,7 @@ def cli(  # noqa: PLR0917 - one parameter per Click option
     Other commands:
       shrink wrap claude    run an agent through the compressing proxy
       shrink gain           what shrink wrap has saved so far
-      shrink apply ANSWER   write a model's answer, filling in what --lazy left out
+      shrink apply ANSWER   merge a model's answer into your files (--patch, --dedent)
     """
     if download is not None:
         _download(download, encoding)

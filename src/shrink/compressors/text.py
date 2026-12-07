@@ -43,8 +43,10 @@ input stays CRLF, anything else becomes LF.
 Fenced code blocks (``` or ~~~) are left alone at levels 2 and 3. Inline code
 spans are left alone at level 3.
 
-In a packed stream, files with a source-code extension (.py, .js, .json, ...) only
-get level 1, because the higher levels would change what the code means."""
+In a packed stream, files with a source-code or data extension (.py, .js, .json,
+.csv, ...) only get level 1, because the higher levels would change what they mean.
+Diffs and patches (.diff, .patch, or input that starts like one) are passed
+through unchanged: every character of them counts."""
 
 
 # Source files found in a packed stream. Dropping "duplicate paragraphs" or stripping
@@ -55,8 +57,29 @@ CODE_EXTENSIONS = frozenset(
         ".rs", ".c", ".h", ".cc", ".cpp", ".hpp", ".cs", ".rb", ".php", ".swift", ".scala",
         ".sh", ".bash", ".ps1", ".sql", ".lua", ".r", ".pl", ".vue", ".svelte", ".html",
         ".htm", ".xml", ".css", ".scss", ".json", ".yaml", ".yml", ".toml", ".ini", ".mk",
+        ".pyx", ".kts", ".dart", ".gradle", ".groovy", ".cxx", ".hh", ".hxx", ".mts", ".cts",
+        ".less", ".sass", ".tf", ".hcl", ".proto", ".graphql", ".gql", ".bat", ".cmd", ".zsh",
+        ".fish", ".ex", ".exs", ".hs", ".ml", ".clj", ".jl", ".zig", ".jsonc", ".json5",
+        ".cfg", ".conf", ".properties", ".csv", ".tsv", ".svg", ".ipynb", ".lock",
     }
 )  # fmt: skip
+
+#: Files in which whitespace and repeats are the content.
+VERBATIM_EXTENSIONS = (".diff", ".patch")
+
+
+def looks_like_diff(text: str) -> bool:
+    """The first non-empty line opens a git diff or a unified diff."""
+    head = text.removeprefix("\ufeff").lstrip("\r\n").split("\n", 3)[:3]
+    if head[0].startswith("diff --git "):
+        return True
+    return len(head) == 3 and all(map(str.startswith, head, ("--- ", "+++ ", "@@ ")))
+
+
+def is_verbatim(doc: Document) -> bool:
+    if doc.path is not None and doc.path.lower().endswith(VERBATIM_EXTENSIONS):
+        return True
+    return looks_like_diff(doc.text)
 
 
 def is_code_path(path: str | None) -> bool:
@@ -76,12 +99,17 @@ class TextCompressor:
     help = HELP
 
     def compress(self, doc: Document, level: int) -> Document:
-        return doc.with_text(compress_text(doc.text, self._effective_level(doc, level)))
+        effective = self._effective_level(doc, level)
+        if is_verbatim(doc):
+            return doc
+        return doc.with_text(compress_text(doc.text, effective))
 
     def trace(self, doc: Document, level: int) -> list[Step]:
         """One step per level up to the one in use: the levels are cumulative, so
         step ``k`` is what level ``k`` alone gives, and the last step is the result."""
         effective = self._effective_level(doc, level)
+        if is_verbatim(doc):
+            return [Step("verbatim", doc)]
         return [
             Step(STEP_NAMES[k], doc.with_text(compress_text(doc.text, k)))
             for k in range(1, effective + 1)

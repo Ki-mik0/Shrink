@@ -24,9 +24,10 @@ def gain_path() -> Path:
 
 
 class GainLog:
-    def __init__(self, path: Path | None = None, agent: str = "") -> None:
+    def __init__(self, path: Path | None = None, agent: str = "", *, persist: bool = True) -> None:
         self._path = path or gain_path()
         self._agent = agent
+        self._persist = persist  # False (--no-log): count the session, write nothing
         self._lock = threading.Lock()
         self.requests = 0
         self.tokens_before = 0
@@ -42,6 +43,8 @@ class GainLog:
             self.requests += 1
             self.tokens_before += saving.tokens_before
             self.tokens_after += saving.tokens_after
+            if not self._persist:
+                return
             self._path.parent.mkdir(parents=True, exist_ok=True)
             with self._path.open("a", encoding="utf-8") as out:
                 out.write(json.dumps(line, ensure_ascii=False) + "\n")

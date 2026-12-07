@@ -13,6 +13,13 @@ import re
 from shrink.splitting.framed import Format, Header, line_text
 
 _RULE = "---"
+# Files that are usually named without an extension.
+_BARE_NAMES = frozenset(
+    {
+        "README", "LICENSE", "COPYING", "NOTICE", "CHANGELOG", "Makefile", "Dockerfile",
+        "Procfile", "Gemfile", "Rakefile", "Jenkinsfile", "Vagrantfile",
+    }
+)  # fmt: skip
 _PATH_EXT = re.compile(r"\.[A-Za-z][A-Za-z0-9]{0,9}$")
 _CXML_DOCUMENT = re.compile(r'^<document index="\d+">$')
 _CXML_SOURCE = re.compile(r"^<source>(.*)</source>$")
@@ -27,7 +34,8 @@ _PLAIN_SECTIONS = frozenset(
 
 
 def looks_like_path(text: str) -> bool:
-    """Conservative: a name with a slash or an extension, not a sentence or a title.
+    """Conservative: a name with a slash or an extension (or a well-known file name
+    such as ``Makefile``), not a sentence or a title.
 
     Keeps ``Title`` / ``---`` (a Markdown heading) and ``title: x`` / ``---`` (front
     matter) from being taken for file headers.
@@ -36,7 +44,9 @@ def looks_like_path(text: str) -> bool:
         return False
     if ": " in text or text.startswith(("-", "#", "<")):
         return False
-    return "/" in text or "\\" in text or _PATH_EXT.search(text) is not None
+    if "/" in text or "\\" in text or text in _BARE_NAMES:
+        return True
+    return _PATH_EXT.search(text) is not None
 
 
 class FilesToPrompt:
