@@ -11,7 +11,7 @@
    "accepted": 0,
    "paragraphs": 4,
    "chrf": 100.0,
-   "ms_per_paragraph": 0.21342500076571014,
+   "ms_per_paragraph": 0.2503999999134976,
    "sample": "To install the tool, create a virtual environment and run `pip install shrink`. The command works offline after the first download and needs about 30 MB of disk space."
   },
   {
@@ -19,25 +19,25 @@
    "language": "Ukrainian",
    "tokens": 214,
    "tax": 1.4657534246575343,
-   "after": 145,
-   "saved_percent": 32.242990654205606,
+   "after": 144,
+   "saved_percent": 32.71028037383177,
    "accepted": 4,
    "paragraphs": 4,
-   "chrf": 76.95600885028172,
-   "ms_per_paragraph": 1244.5090499995786,
-   "sample": "To install the tool, create a virtual environment and run `pip install shrink`. After the first download, the command runs offline and takes about 30 MB on the disk."
+   "chrf": 72.72399078637498,
+   "ms_per_paragraph": 873.1880750001437,
+   "sample": "To install the tool, create a virtual environment and perform `pip install shrink`. After the first load, the command runs off the network and takes about 30 MB on the disk."
   },
   {
    "code": "ru",
    "language": "Russian",
    "tokens": 154,
    "tax": 1.0547945205479452,
-   "after": 150,
-   "saved_percent": 2.5974025974025974,
-   "accepted": 2,
+   "after": 148,
+   "saved_percent": 3.896103896103896,
+   "accepted": 3,
    "paragraphs": 4,
-   "chrf": 48.918632358940926,
-   "ms_per_paragraph": 1374.3825250003283,
+   "chrf": 62.666241505022775,
+   "ms_per_paragraph": 884.3261249999159,
    "sample": "Чтобы установить инструмент, создайте виртуальное окружение и выполните `pip install shrink`. После первой загрузки команда работает без сети и занимает около 30 MB на диске."
   },
   {
@@ -49,21 +49,21 @@
    "saved_percent": 29.064039408866993,
    "accepted": 4,
    "paragraphs": 4,
-   "chrf": 77.10234560669434,
-   "ms_per_paragraph": 1284.8893000000317,
-   "sample": "To install the tool, create a virtual environment and run `pip install shrink`. Once downloaded for the first time, the command runs offline and takes about 30 MB on the drive."
+   "chrf": 76.80210419104623,
+   "ms_per_paragraph": 882.2357999997621,
+   "sample": "To install the tool, create a virtual environment and run `pip install shrink`. After the first download, the command runs without a network and takes about 30 MB on the drive."
   },
   {
    "code": "de",
    "language": "German",
    "tokens": 163,
    "tax": 1.1164383561643836,
-   "after": 144,
-   "saved_percent": 11.65644171779141,
+   "after": 143,
+   "saved_percent": 12.269938650306749,
    "accepted": 4,
    "paragraphs": 4,
-   "chrf": 86.13808797386585,
-   "ms_per_paragraph": 1160.0714500000322,
+   "chrf": 82.55452716114405,
+   "ms_per_paragraph": 772.4831250002353,
    "sample": "To install the tool, create a virtual environment and run `pip install shrink`. After the first download, the command works offline and needs about 30 MB of storage."
   },
   {
@@ -75,8 +75,8 @@
    "saved_percent": 9.554140127388536,
    "accepted": 4,
    "paragraphs": 4,
-   "chrf": 79.13511674154687,
-   "ms_per_paragraph": 1140.187799999694,
+   "chrf": 81.94284157400915,
+   "ms_per_paragraph": 904.5259249996889,
    "sample": "To install the tool, create a virtual environment and run `pip install shrink`. After the first download, the command works offline and takes up about 30 MB of disk."
   },
   {
@@ -84,12 +84,12 @@
    "language": "French",
    "tokens": 174,
    "tax": 1.1917808219178083,
-   "after": 143,
-   "saved_percent": 17.81609195402299,
+   "after": 144,
+   "saved_percent": 17.24137931034483,
    "accepted": 4,
    "paragraphs": 4,
-   "chrf": 75.27394553297154,
-   "ms_per_paragraph": 1197.8938000002017,
+   "chrf": 77.22367779911553,
+   "ms_per_paragraph": 837.8244249997806,
    "sample": "To install the tool, create a virtual environment and run `pip install shrink`. After the first download, the command runs offline and takes about 30 MB on the disk."
   },
   {
@@ -97,39 +97,39 @@
    "language": "Chinese",
    "tokens": 148,
    "tax": 1.0136986301369864,
-   "after": 141,
-   "saved_percent": 4.72972972972973,
-   "accepted": 2,
+   "after": 142,
+   "saved_percent": 4.054054054054054,
+   "accepted": 1,
    "paragraphs": 4,
-   "chrf": 45.60766321844772,
-   "ms_per_paragraph": 1161.177250000037,
-   "sample": "To install the tool, create a virtual environment and run `pip install shrink`. After the first download, the command can run offline, occupying about 30 MB disk space."
+   "chrf": 27.58878529393419,
+   "ms_per_paragraph": 757.6942249997956,
+   "sample": "To install the tool, create a virtual environment and run `pip install shrink`. After the first download, the command can run offline, occupying approximately 30 MB disk space."
   },
   {
    "code": "ja",
    "language": "Japanese",
    "tokens": 213,
    "tax": 1.4589041095890412,
-   "after": 161,
-   "saved_percent": 24.413145539906104,
+   "after": 166,
+   "saved_percent": 22.065727699530516,
    "accepted": 3,
    "paragraphs": 4,
-   "chrf": 60.36099826034656,
-   "ms_per_paragraph": 1077.7986250004687,
-   "sample": "To install the tool, create a virtual environment and run `pip install shrink`. After the first download, it will run offline and use about 30 MB of disk capacity."
+   "chrf": 53.45673903051195,
+   "ms_per_paragraph": 829.3441999999231,
+   "sample": "ツールをインストールするには、仮想環境を作成して `pip install shrink` を実行してください。最初のダウンロード後はオフラインで動作し、約 30 MB のディスク容量を使用します。"
   },
   {
    "code": "ar",
    "language": "Arabic",
    "tokens": 181,
    "tax": 1.2397260273972603,
-   "after": 145,
-   "saved_percent": 19.88950276243094,
-   "accepted": 4,
+   "after": 155,
+   "saved_percent": 14.3646408839779,
+   "accepted": 3,
    "paragraphs": 4,
-   "chrf": 75.88266703967038,
-   "ms_per_paragraph": 1268.330175000301,
-   "sample": "To install the device, create a virtual environment and then turn on `pip install shrink`. After the first download it works offline and occupies about 30 MB of the disk space."
+   "chrf": 57.024068058080246,
+   "ms_per_paragraph": 867.4740249998649,
+   "sample": "لتثبيت الأداة، أنشئ بيئة افتراضية ثم شغّل `pip install shrink`. بعد التنزيل الأول يعمل الأمر دون اتصال بالشبكة ويشغل نحو 30 MB من مساحة القرص."
   }
  ]
 }
