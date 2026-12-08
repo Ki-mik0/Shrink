@@ -411,12 +411,20 @@ def _needs_auth(project: Project) -> None:
 # ------------------------------------------------------------------ frontend checks
 
 
+# only the block comment may span lines: with re.S on both, "//.*$" ate the whole file
+_JS_COMMENT = re.compile(r"(?s:/\*.*?\*/)|(?m:^\s*//.*$)")
+
+
+def has_code(script: str) -> bool:
+    """Whether a script holds anything besides comments."""
+    return bool(_JS_COMMENT.sub("", script).strip())
+
+
 def _page(project: Project, name: str, helpers: tuple[str, ...]) -> None:
     html = project.read(f"frontend/{name}.html")
     script = project.read(f"frontend/js/{name}.js")
     assert html.strip(), f"frontend/{name}.html is missing"
-    code = re.sub(r"/\*.*?\*/|(?m:^\s*//.*$)", "", script, flags=re.S).strip()
-    assert code, f"frontend/js/{name}.js has no code"
+    assert has_code(script), f"frontend/js/{name}.js has no code"
     assert f"{name}.js" in html, f"{name}.html does not load js/{name}.js"
     missing = [helper for helper in helpers if helper not in script]
     assert not missing, f"js/{name}.js does not use {', '.join(missing)}"

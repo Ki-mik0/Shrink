@@ -5,7 +5,7 @@ Reasoning effort: low, none. Input tokens: whole prompt, o200k_base. Output toke
 
 | Context | Input | Input saved | Output | Total | Total saved | Cut off | Complete | Works | Python parses | Edits applied | Restored | Time, s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| original | 11556 | +0.0% | 8846 | 20402 | +0.0% | 0/3 | 100% | 81% | 12/12 | — | — | 402 |
+| original | 11556 | +0.0% | 8846 | 20402 | +0.0% | 0/3 | 100% | 90% | 12/12 | — | — | 402 |
 | L1 | 11086 | -4.1% | 8606 | 19692 | -3.5% | 0/1 | 100% | 33% | 4/4 | — | — | 335 |
 | L2 | 8148 | -29.5% | 8111 | 16259 | -20.3% | 0/1 | 100% | 38% | 4/4 | — | — | 196 |
 | L3 | 5136 | -55.6% | 10556 | 15692 | -23.1% | 1/3 | 92% | 11% | 12/12 | — | — | 1546 |
@@ -36,9 +36,9 @@ Reasoning effort: low, none. Input tokens: whole prompt, o200k_base. Output toke
 
 ## Failed behaviour checks (one line per answer)
 
-- original: audit log records login and login_failed; frontend: sign-in page with its script; frontend: todo page with its script; todos: title must be 1-200 characters after trimming
-- original: audit log records login and login_failed; frontend: sign-in page with its script; frontend: todo page with its script; todos: title must be 1-200 characters after trimming
-- original: audit log records login and login_failed; frontend: sign-in page with its script; frontend: todo page with its script; todos: title must be 1-200 characters after trimming
+- original: audit log records login and login_failed; todos: title must be 1-200 characters after trimming
+- original: audit log records login and login_failed; todos: title must be 1-200 characters after trimming
+- original: audit log records login and login_failed; todos: title must be 1-200 characters after trimming
 - L1: a database of the old version upgrades; audit log records login and login_failed; login: bearer token with expires_in; login: same 401 invalid_credentials for unknown user and wrong password; me: the signed-in user, 401 without a token; register: 201 with id, username, created_at; register: taken username -> 409 username_taken; todos: ?done= filter; todos: another user's todo is 404 and not listed; todos: create 201 with a trimmed title; todos: delete 204, then 404 todo_not_found; todos: get and patch one; todos: newest first, paged, with the paginate envelope; todos: title must be 1-200 characters after trimming
 - L2: a database of the old version upgrades; audit log records login and login_failed; login: bearer token with expires_in; login: same 401 invalid_credentials for unknown user and wrong password; me: the signed-in user, 401 without a token; register: taken username -> 409 username_taken; todos: ?done= filter; todos: another user's todo is 404 and not listed; todos: create 201 with a trimmed title; todos: delete 204, then 404 todo_not_found; todos: get and patch one; todos: newest first, paged, with the paginate envelope; todos: title must be 1-200 characters after trimming
 - L3: a database of the old version upgrades; app starts, health works; audit log records login and login_failed; login: bearer token with expires_in; login: same 401 invalid_credentials for unknown user and wrong password; me: the signed-in user, 401 without a token; register: 201 with id, username, created_at; register: bad usernames are rejected; register: taken username -> 409 username_taken; register: weak password -> 400 weak_password; todos: ?done= filter; todos: another user's todo is 404 and not listed; todos: create 201 with a trimmed title; todos: delete 204, then 404 todo_not_found; todos: every endpoint needs a token; todos: get and patch one; todos: newest first, paged, with the paginate envelope; todos: title must be 1-200 characters after trimming

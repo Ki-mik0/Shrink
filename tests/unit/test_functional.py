@@ -41,6 +41,23 @@ def test_reference_patch_answer_passes_every_check() -> None:
     assert len(checks["checks_passed"]) == checks["checks_total"]
 
 
+@pytest.mark.parametrize(
+    "script",
+    [
+        "// sign-in page\nconst a = 1;\n",
+        "  // one\n  // two\nrun();\n",
+        "/* header\n   more */\nrun();\n",
+    ],
+)
+def test_a_leading_comment_does_not_hide_the_code(script: str) -> None:
+    assert functional.has_code(script)
+
+
+@pytest.mark.parametrize("script", ["", "// only a comment\n", "/* a\n b */\n// c\n"])
+def test_comments_alone_are_no_code(script: str) -> None:
+    assert not functional.has_code(script)
+
+
 def test_the_starter_alone_fails() -> None:
     failed = failures({})
     assert "app starts, health works" not in failed
