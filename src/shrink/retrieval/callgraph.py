@@ -59,9 +59,9 @@ class CallGraph:
         for index, path, text in files:
             try:
                 tree = ast.parse(text.removeprefix("﻿"))
-            except (SyntaxError, ValueError):
-                continue
-            self._modules[index] = _module(path, tree)
+                self._modules[index] = _module(path, tree)
+            except (SyntaxError, ValueError, RecursionError, MemoryError):
+                continue  # a file the graph cannot read just has no edges
         self.callees: dict[Node, set[Node]] = {}
         self.callers: dict[Node, set[Node]] = {}
         for index, module in self._modules.items():
@@ -164,7 +164,8 @@ class CallGraph:
 
 def _module(path: str | None, tree: ast.Module) -> _Module:
     pure = PurePosixPath((path or "").replace("\\", "/"))
-    parts = tuple(part for part in pure.with_suffix("").parts if part not in (".", "/"))
+    named = pure.with_suffix("") if pure.name else pure  # plain stdin has no path
+    parts = tuple(part for part in named.parts if part not in (".", "/"))
     package = parts[:-1]
     if parts and parts[-1] == "__init__":
         parts = package

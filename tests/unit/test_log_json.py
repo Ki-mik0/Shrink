@@ -246,3 +246,15 @@ def test_cli_json_mode_on_text_fails_open(runner: CliRunner) -> None:
     assert result.exit_code == 0
     assert result.stdout == "not json\n"
     assert "json mode failed" in result.stderr
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Dates of incidents:\n2026-01-03\n2026-02-11\n2026-03-29\nend\n",
+        "2026-01-03 | 4200 | paid\n2026-02-11 | 100 | open\n2026-03-29 | 7 | paid\n",
+        "10:00:00\n11:30:00\n12:45:00\n",
+    ],
+)
+def test_dates_that_are_data_survive_level_two(text: str) -> None:
+    assert compress_log(text, 2) == text

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import threading
 from collections import OrderedDict
 from collections.abc import Callable
@@ -21,6 +22,7 @@ from shrink.document import Document
 from shrink.integrations.adapters import api_of, rewrite_request
 
 CACHE_SIZE = 4096
+TRANSLATED_NOTE = "[machine-translated into English; the wording may be inaccurate]"
 
 
 @dataclass(frozen=True)
@@ -92,13 +94,20 @@ class RequestShrinker:
                 self._cache.popitem(last=False)
         return result
 
+    def _translated(self, translator: Compressor, text: str) -> str:
+        with self._translating:
+            new = translator.compress(Document(text), self._level).text
+        if new == text:
+            return text
+        new = f"{new.rstrip()}\n{TRANSLATED_NOTE}"  # the model must know
+        return new if self._count(new) < self._count(text) else text
+
     def _compress(self, text: str, kind: str) -> str:
         try:
             if kind == "tool":
                 return _compress_tool_output(text, self._level)
             if kind == "user" and self._translate is not None:
-                with self._translating:
-                    return self._translate.compress(Document(text), self._level).text
+                return self._translated(self._translate, text)
         except Exception:  # fail-open: the agent gets the original text
             return text
         return text
@@ -111,10 +120,18 @@ def _encode(data: dict[str, Any]) -> bytes:
         return json.dumps(data, separators=(",", ":")).encode("ascii")
 
 
+_HUNK = re.compile(r"(?m)^@@+(?: -\d+(?:,\d+)?)+ \+\d+(?:,\d+)? @@")
+
+
 def _compress_tool_output(text: str, level: int) -> str:
     from shrink.compressors.json_mode import compress_json, looks_like_json
     from shrink.compressors.log import compress_log
+    from shrink.compressors.text import looks_like_diff
 
+    # A merged line would break a hunk, and `git apply`. The diff may follow a header
+    # (`git format-patch`, `diff -ru`, a line a script printed first).
+    if looks_like_diff(text) or _HUNK.search(text):
+        return text
     new = compress_json(text, level) if looks_like_json(text) else compress_log(text, level)
     return new if len(new) < len(text) else text
 

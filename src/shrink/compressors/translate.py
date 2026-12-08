@@ -2,17 +2,24 @@
 
 Most tokenizers are trained mostly on English, so the same sentence costs more
 tokens in other languages (Ukrainian about 1.5-2.4x in ``o200k_base``). This
-mode translates prose with NLLB-200 (CTranslate2, CPU, int8) and keeps a
-translation only when it is really cheaper and nothing was lost:
+mode translates prose with NLLB-200 (CTranslate2, CPU, int8).
+
+**Experimental.** Machine translation can change what a text says, including
+turning an instruction around. The checks below catch lost pieces, not wrong
+words:
 
 * code blocks, inline code, URLs, e-mail addresses, paths and code-like
   identifiers are swapped for markers before translation and put back after;
 * a unit (heading, list item, paragraph) is translated only if its language is
-  detected (fastText ``lid.176``) as something other than English;
-* the translation is used only if every marker came back exactly once, the
-  digits are the same, and it has fewer tokens than the original.
+  detected (fastText ``lid.176``) as something other than English, one sentence
+  at a time, keeping its lines;
+* a unit is kept only if every sentence came back with its markers and digits,
+  is neither much shorter than the original nor a repeating loop, still has a
+  negation where the original had one, and the result has fewer tokens.
 
-Otherwise the original text stays. Code and JSON files are never touched.
+Otherwise the original text stays. Code, JSON files and service blocks such as
+``<system-reminder>`` are never touched. The output ends with a note that it was
+machine-translated.
 The model is fetched once with ``shrink --download translate``; nothing goes
 over the network while translating.
 """
@@ -33,16 +40,20 @@ from shrink.compressors.text import fenced_segments
 from shrink.document import Document
 
 HELP = """\
-Prose in any language becomes English (NLLB-200, local, CPU). Applies to text
-and logs; code and JSON files are left alone. The level does not matter.
+Experimental: prose in any language becomes English (NLLB-200, local, CPU).
+Applies to text and logs; code, JSON files and <system-reminder>-like blocks are
+left alone. The level does not matter. Machine translation can change the
+meaning, including negations: check anything that must be exact.
 
-Each heading, list item and paragraph is translated separately, and only if its
-language is not English. Code blocks, inline code, URLs, e-mails, paths and
-identifiers are protected. A translation is kept only when all of them came
-back, the numbers match and it costs fewer tokens; otherwise the original stays.
+Headings, list items and paragraphs are translated sentence by sentence, and only
+if their language is not English. Code blocks, inline code, URLs, e-mails, paths
+and identifiers are protected. A unit is translated only if every sentence came
+back complete (markers, numbers, length, negations) and it costs fewer tokens;
+otherwise the original stays. A note after the output says it was translated.
 
-Needs `pip install 'shrink[translate]'` and, once, `shrink --download translate`
-(about 630 MB). The NLLB weights are licensed CC-BY-NC-4.0 (non-commercial)."""
+Needs `pip install 'llm-shrink[translate]'` and, once, `shrink --download
+translate` (about 630 MB). The NLLB weights are licensed CC-BY-NC-4.0
+(non-commercial)."""
 
 # fastText language code -> NLLB-200 (FLORES-200) code
 NLLB_CODES = {
@@ -69,7 +80,15 @@ NLLB_CODES = {
 TARGET = "eng_Latn"
 MIN_LETTERS = 3
 LATIN_MIN_CONFIDENCE = 0.7  # Latin-script text is often English mixed with names
-MAX_PIECE_CHARS = 400  # NLLB was trained on sentences; long units are split
+MAX_PIECE_CHARS = 400  # NLLB was trained on sentences; long ones are split
+MAX_INPUT_TOKENS = 1000  # CTranslate2 silently drops input past 1024 tokens
+MAX_OUTPUT_TOKENS = 512
+MIN_LENGTH_RATIO = 0.4  # a shorter translation has lost something
+MIN_RATIO_CHARS = 30  # too short a source to judge by length
+WRAPPED_CHARS = 50  # a shorter line was not broken by a line-width limit
+
+#: Written after the output when anything was translated.
+NOTE = "\n[Parts of the text above were machine-translated into English and may be inaccurate.]\n"
 
 # Markers the model copies verbatim (measured: "⟦0⟧" came back as "⁇ 0 ⁇",
 # "__0__", "<0>", "[0]" survived 5/5); "__0__" never occurs in ordinary prose.
@@ -97,7 +116,56 @@ _PROTECT = re.compile(
     r"|\b\w+\(\)"  # calls
 )
 _PREFIX = re.compile(r"^(\s{0,3}(?:#{1,6}\s+|>\s?)*(?:[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+)?)")
-_SENTENCE = re.compile(r"(?<=[.!?…])\s+")
+_SENTENCE = re.compile(r"(?<=[.!?…])\s+|(?<=[\u3002\uff01\uff1f])")
+_CLAUSE = re.compile(r"(?<=[;,:])\s+|(?<=[\uff1b\uff0c\u3001\uff1a])")
+# Elements an agent adds around the user's text (<system-reminder>, <user_instructions>,
+# <INSTRUCTIONS>): instructions that must reach the model as written. Ordinary HTML
+# tags have neither "-" nor "_" and are not all capitals.
+# A closed element anywhere; an unclosed one only when its tag stands on a line of
+# its own (``<FILE_PATH>`` in a sentence is a placeholder).
+_TAG = r"(?:[a-z]+(?:[-_][a-z]+)+|[A-Z][A-Z_]{3,})"
+_SERVICE = re.compile(
+    rf"<(?P<tag>{_TAG})(?:\s[^<>]*)?>.*?</(?P=tag)>"
+    rf"|^[ \t]*<{_TAG}(?:\s[^<>]*)?>[ \t]*$.*\Z",
+    re.S | re.M,
+)
+_LOOP = re.compile(r"\b(\w+(?:[^\w\n]+\w+){0,3}?)(?:[^\w\n]+\1\b){3,}", re.I)
+_ENGLISH_NEGATION = re.compile(
+    r"\b(?:no|not|never|none|nothing|nobody|nowhere|neither|nor|without|cannot|avoid\w*|"
+    r"refrain|forbidden|prohibited|banned|unable|unavailable|unknown|unnecessary|unused|"
+    r"unless|disabled?|impossible|fail(?:s|ed)? to|failure)\b"
+    r"|n't\b|n\u2019t\b|-free\b|\b(?!wireless)\w{3,}less\b",
+    re.I,
+)
+# Negation words by NLLB language (not the "without" ones, whose translations
+# are often "offline", "-free" and the like): if the source has one and the English has none,
+# the sentence was turned around or cut. Languages not listed are not checked.
+_NEGATION = {
+    "ukr": r"\b(?:не|ні|ніколи|нічого|нічому|нічим|ніхто|нікого|нікому|ніким|ніяк\w*|жоден|"
+    r"жодн\w+|немає|нема|заборонен\w*|забороняєт\w*)\b",
+    "rus": r"\b(?:не|нет|ни|никогда|ничего|ничему|ничем|никто|никого|никому|никем|никак\w*|"
+    r"нельзя|запрещ\w+)\b",
+    "bel": r"\b(?:не|ні|ніколі|няма)\b",
+    "bul": r"\b(?:не|няма|никога|нищо)\b",
+    "pol": r"\b(?:nie|nigdy|nic|nikt|żaden|żadn\w+)\b",
+    "deu": r"\b(?:nicht|kein\w*|nie|niemals|nichts|niemand)\b",
+    "fra": r"\b(?:ne|pas|jamais|rien|aucun\w*)\b|\bn['\u2019]",
+    "spa": r"\b(?:no|nunca|jamás|nada|nadie|ningún|ningun[ao])\b",
+    "ita": r"\b(?:non|mai|niente|nulla|nessun\w*)\b",
+    "por": r"\b(?:não|nunca|jamais|nada|ninguém|nenhum\w*)\b",
+    "nld": r"\b(?:niet|geen|nooit|niets|niemand)\b",
+    "swe": r"\b(?:inte|ej|aldrig|ingen|inget)\b",
+    "nob": r"\b(?:ikke|aldri|ingen|ingenting)\b",
+    "nno": r"\b(?:ikkje|aldri|ingen)\b",
+    "dan": r"\b(?:ikke|aldrig|ingen|intet)\b",
+    "jpn": r"ない|ません|ぬこと|禁止",
+    "zho": r"[不没沒勿無无]|禁止|别",
+    "kor": r"않|못 |지 마|금지",
+    "arb": r"\b(?:لا|لم|لن|ليس)\b",
+    "heb": r"\b(?:לא|אל|אין)\b",
+    "hin": r"नहीं|मत |बिना",
+}
+_NEGATIONS = {code: re.compile(pattern, re.I) for code, pattern in _NEGATION.items()}
 _DIGITS = re.compile(r"\d")
 _LETTER = re.compile(r"[^\W\d_]")
 
@@ -124,7 +192,7 @@ class NllbBackend:
             import sentencepiece
         except ImportError as exc:
             raise TranslatorUnavailableError(
-                "translation needs: pip install 'shrink[translate]'"
+                "translation needs: pip install 'llm-shrink[translate]'"
             ) from exc
         from shrink.models import NLLB_DIR, translate_ready
 
@@ -159,11 +227,17 @@ class NllbBackend:
             batch,
             target_prefix=[[TARGET]] * len(batch),
             beam_size=1,  # greedy: deterministic, fastest
-            max_decoding_length=512,
+            max_decoding_length=MAX_OUTPUT_TOKENS,
+            max_batch_size=32,
         )
-        decoded = [self._sp.decode(result.hypotheses[0][1:]) for result in results]
-        # "⁇" is the model's unknown token: something was lost, so give up on that piece.
-        return ["" if _UNKNOWN in text else text for text in decoded]
+        out = []
+        for tokens, result in zip(batch, results, strict=True):
+            hypothesis = result.hypotheses[0]
+            cut = len(tokens) > MAX_INPUT_TOKENS or len(hypothesis) >= MAX_OUTPUT_TOKENS
+            decoded = self._sp.decode(hypothesis[1:])
+            # "⁇" is the model's unknown token: something was lost, so give up on that piece.
+            out.append("" if cut or _UNKNOWN in decoded else decoded)
+        return out
 
 
 def load_backend() -> Backend:
@@ -176,18 +250,31 @@ def load_backend() -> Backend:
 
 
 @dataclass
-class _Unit:
-    """A heading, list item or paragraph: its lines and what goes to the model."""
+class _Piece:
+    """One sentence as it goes to the model; ``marks`` are the spans taken out of
+    its line, by marker number."""
 
-    lines: list[str]
-    prefix: str
     body: str
     marks: list[str]
 
 
+@dataclass
+class _Unit:
+    """A heading, list item or paragraph. ``rows`` are its lines (soft-wrapped ones
+    joined), each an indent and the sentences on it."""
+
+    lines: list[str]
+    prefix: str
+    rows: list[tuple[str, list[_Piece]]]
+
+    @property
+    def body(self) -> str:
+        return " ".join(piece.body for _, pieces in self.rows for piece in pieces)
+
+
 class TranslateCompressor:
     name = "translate"
-    summary = "prose in any language becomes English (local NLLB model)"
+    summary = "prose in any language becomes English (local NLLB model, experimental)"
     help = HELP
 
     def __init__(
@@ -203,6 +290,7 @@ class TranslateCompressor:
         self._count = count
         self._warn = warn
         self._unavailable = False
+        self.translated = False  # whether any document came out translated
 
     def compress(self, doc: Document, level: int) -> Document:
         if not _applies(doc):
@@ -210,10 +298,18 @@ class TranslateCompressor:
         backend = self._get_backend()
         if backend is None:
             return doc
-        return doc.with_text(translate_text(doc.text, backend, self._counter(), only=self._only))
+        text = translate_text(doc.text, backend, self._tokens, only=self._only)
+        if text == doc.text:
+            return doc
+        self.translated = True
+        return doc.with_text(text)
 
     def trace(self, doc: Document, level: int) -> list[Step]:
         return [Step(self.name, self.compress(doc, level))]
+
+    def note(self) -> Document | None:
+        """The notice to write after the output, if anything was translated."""
+        return Document(NOTE, path="(translation note)") if self.translated else None
 
     def _get_backend(self) -> Backend | None:
         if self._backend is None and not self._unavailable:
@@ -224,12 +320,18 @@ class TranslateCompressor:
                 self._warn(f"translate: {exc}; text left as it is")
         return self._backend
 
-    def _counter(self) -> Callable[[str], int]:
+    def _tokens(self, text: str) -> int:
         if self._count is None:
             from shrink.observability.stats import make_counter
 
-            self._count = make_counter().count
-        return self._count
+            counter = make_counter()
+            if counter.approximate:
+                self._warn(
+                    "translate: no exact tokenizer (shrink --download tokenizer), so "
+                    "'costs fewer tokens' is judged by characters / 4"
+                )
+            self._count = counter.count
+        return self._count(text)
 
 
 def _applies(doc: Document) -> bool:
@@ -252,9 +354,38 @@ def translate_text(
     if not text.strip():
         return text
     pure_crlf = "\r\n" in text and "\n" not in text.replace("\r\n", "")
-    lines = text.replace("\r\n", "\n").split("\n")
+    joined = text.replace("\r\n", "\n")
+    out: list[str] = []
+    position = 0
+    # Tags inside a fenced block are code, not elements around the text.
+    for block in _SERVICE.finditer(_without_code(joined)):
+        out.append(_translate_part(joined[position : block.start()], backend, count, only))
+        out.append(joined[block.start() : block.end()])
+        position = block.end()
+    out.append(_translate_part(joined[position:], backend, count, only))
+    result = "".join(out)
+    if result == joined:
+        return text  # with its own mix of line endings
+    return result.replace("\n", "\r\n") if pure_crlf else result
+
+
+def _without_code(text: str) -> str:
+    """``text`` with the fenced blocks blanked out, every position unchanged."""
+    out: list[str] = []
+    for is_code, segment in fenced_segments(text.split("\n")):
+        out += [" " * len(line) for line in segment] if is_code else segment
+    return "\n".join(out)
+
+
+def _translate_part(
+    text: str, backend: Backend, count: Callable[[str], int], only: frozenset[str] | None
+) -> str:
+    if not text.strip():
+        return text
+    body = text.rstrip(" \t")  # the space before an element that follows stays
+    tail, text = text[len(body) :], body
     out_parts: list[list[str] | _Unit] = []
-    for is_code, segment in fenced_segments(lines):
+    for is_code, segment in fenced_segments(text.split("\n")):
         if is_code:
             out_parts.append(segment)
         else:
@@ -264,8 +395,7 @@ def translate_text(
     result: list[str] = []
     for part in out_parts:
         result.extend(part.lines if isinstance(part, _Unit) else part)
-    joined = "\n".join(result)
-    return joined.replace("\n", "\r\n") if pure_crlf else joined
+    return "\n".join(result) + tail
 
 
 def _units(lines: list[str]) -> list[list[str] | _Unit]:
@@ -307,14 +437,33 @@ def _is_literal(line: str) -> bool:
 def _make_unit(lines: list[str]) -> _Unit:
     match = _PREFIX.match(lines[0])
     prefix = match.group(1) if match else ""
-    body = " ".join([lines[0][len(prefix) :].strip(), *(line.strip() for line in lines[1:])])
+    rows: list[tuple[str, str]] = [("", lines[0][len(prefix) :].strip())]
+    for line in lines[1:]:
+        stripped = line.strip()
+        if _continues(rows[-1][1], stripped):
+            rows[-1] = (rows[-1][0], f"{rows[-1][1]} {stripped}")
+        else:
+            rows.append((line[: len(line) - len(line.lstrip())], stripped))
+    return _Unit(lines, prefix, [(indent, _pieces(row)) for indent, row in rows])
+
+
+def _continues(previous: str, line: str) -> bool:
+    """A sentence wrapped onto the next line, as opposed to a line of its own
+    (an address, a field per line, a list without bullets)."""
+    if not previous or not line[:1].islower() or previous.endswith((".", "!", "?", "…", ":", ";")):
+        return False
+    return len(previous) >= WRAPPED_CHARS or previous.endswith(",")
+
+
+def _pieces(row: str) -> list[_Piece]:
+    """The sentences of a line, with its protected spans swapped for markers."""
     marks: list[str] = []
 
     def protect(found: re.Match[str]) -> str:
         marks.append(found.group(0))
         return _MARK.format(len(marks) - 1)
 
-    return _Unit(lines, prefix, _PROTECT.sub(protect, body), marks)
+    return [_Piece(sentence, marks) for sentence in _split_long(_PROTECT.sub(protect, row))]
 
 
 def _translate_units(
@@ -325,27 +474,43 @@ def _translate_units(
 ) -> None:
     pieces: list[str] = []
     sources: list[str] = []
-    owners: list[tuple[_Unit, int]] = []  # unit and how many pieces it has
+    owners: list[tuple[_Unit, str]] = []
     for unit in units:
         source = _source_language(unit.body, backend, only)
         if source is None:
             continue
-        parts = _split_long(unit.body)
-        pieces.extend(parts)
-        sources.extend([source] * len(parts))
-        owners.append((unit, len(parts)))
-    translated = backend.translate(pieces, sources)
-    position = 0
-    for unit, size in owners:
-        english = " ".join(t.strip() for t in translated[position : position + size])
-        position += size
-        restored = _restore(english, unit)
-        if restored is None:
+        owners.append((unit, source))
+        for _, row in unit.rows:
+            wanted = [piece.body for piece in row if _needs_translation(piece, source)]
+            pieces.extend(wanted)
+            sources.extend([source] * len(wanted))
+    translated = iter(backend.translate(pieces, sources))
+    for unit, source in owners:
+        lines: list[str] = []
+        failed = False
+        for indent, row in unit.rows:
+            done: list[str] = []
+            for piece in row:
+                if not _needs_translation(piece, source):
+                    done.append(_fill(piece.body, piece))
+                    continue
+                english = _restore(next(translated).strip(), piece, source)
+                failed = failed or english is None
+                done.append(english or "")
+            lines.append(indent + " ".join(done))
+        if failed:  # one bad sentence keeps the whole unit: never a partial text
             continue
-        candidate = unit.prefix + restored
-        original = "\n".join(unit.lines)
-        if count(candidate) < count(original):
-            unit.lines = [candidate]
+        candidate = unit.prefix + "\n".join(lines)
+        if count(candidate) < count("\n".join(unit.lines)):
+            unit.lines = candidate.split("\n")
+
+
+def _needs_translation(piece: _Piece, source: str) -> bool:
+    letters = _LETTER.findall(_MARK_RE.sub(" ", piece.body))
+    if len(letters) < 2:
+        return False
+    # an English line inside a Ukrainian paragraph is already what we want
+    return source.endswith("_Latn") or not all(ch.isascii() for ch in letters)
 
 
 def _source_language(body: str, backend: Backend, only: frozenset[str] | None) -> str | None:
@@ -365,28 +530,55 @@ def _source_language(body: str, backend: Backend, only: frozenset[str] | None) -
 
 
 def _split_long(body: str) -> list[str]:
-    if len(body) <= MAX_PIECE_CHARS:
-        return [body]
+    """Sentences; one longer than ``MAX_PIECE_CHARS`` is cut at clauses, then words."""
+    sentences: list[str] = []
+    for part in _SENTENCE.split(body):
+        if sentences and part[:1].islower():  # an abbreviation, not the end
+            sentences[-1] = f"{sentences[-1]} {part}"
+        elif part:
+            sentences.append(part)
+    pieces: list[str] = []
+    for sentence in sentences:
+        clauses = _pack(_CLAUSE.split(sentence)) if len(sentence) > MAX_PIECE_CHARS else [sentence]
+        for clause in clauses:
+            long = len(clause) > MAX_PIECE_CHARS
+            pieces.extend(_pack(clause.split(" ")) if long else [clause])
+    return pieces
+
+
+def _pack(parts: list[str]) -> list[str]:
+    """Join ``parts`` with spaces into pieces of at most ``MAX_PIECE_CHARS``."""
     pieces: list[str] = []
     current = ""
-    for sentence in _SENTENCE.split(body):
-        if current and len(current) + len(sentence) + 1 > MAX_PIECE_CHARS:
+    for part in parts:
+        if current and len(current) + len(part) + 1 > MAX_PIECE_CHARS:
             pieces.append(current)
-            current = sentence
+            current = part
         else:
-            current = f"{current} {sentence}".strip()
+            current = f"{current} {part}".strip()
     if current:
         pieces.append(current)
     return pieces
 
 
-def _restore(english: str, unit: _Unit) -> str | None:
-    """Put the protected spans back; None if the model lost or duplicated any."""
-    found = [int(n) for n in _MARK_RE.findall(english)]
-    if sorted(found) != list(range(len(unit.marks))):
+def _fill(body: str, piece: _Piece) -> str:
+    return _MARK_RE.sub(lambda m: piece.marks[int(m.group(1))], body)
+
+
+def _restore(english: str, piece: _Piece, source: str) -> str | None:
+    """Put the protected spans back; None if the translation cannot be trusted."""
+    if sorted(_MARK_RE.findall(english)) != sorted(_MARK_RE.findall(piece.body)):
         return None
-    restored = _MARK_RE.sub(lambda m: unit.marks[int(m.group(1))], english)
-    original = _MARK_RE.sub(lambda m: unit.marks[int(m.group(1))], unit.body)
+    restored = _fill(english, piece)
+    original = _fill(piece.body, piece)
     if Counter(_DIGITS.findall(restored)) != Counter(_DIGITS.findall(original)):
+        return None
+    plain, said = _MARK_RE.sub("", piece.body), _MARK_RE.sub("", english)
+    if len(plain) >= MIN_RATIO_CHARS and len(said) < MIN_LENGTH_RATIO * len(plain):
+        return None
+    if _LOOP.search(said) and not _LOOP.search(plain):
+        return None
+    negation = _NEGATIONS.get(source[:3])
+    if negation is not None and negation.search(plain) and not _ENGLISH_NEGATION.search(said):
         return None
     return restored.strip() or None

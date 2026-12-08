@@ -62,8 +62,8 @@ def run(text: str, backend: FakeBackend | None = None, **kwargs: object) -> str:
 
 
 def test_prose_is_translated_and_protected_spans_come_back() -> None:
-    text = "Запустіть `shrink --stats` і відкрийте src/app.py або https://example.com/docs.\n"
-    assert run(text) == "w `shrink --stats` w w src/app.py w https://example.com/docs.\n"
+    text = "Відкрий `shrink --stats`, src/app.py або https://example.com/docs.\n"
+    assert run(text) == "w `shrink --stats`, src/app.py w https://example.com/docs.\n"
 
 
 def test_english_is_not_sent_to_the_model() -> None:
@@ -89,8 +89,92 @@ def test_headings_list_items_and_quotes_keep_their_prefix() -> None:
     assert run(text) == "## w\n\n- w w\n- [ ] w\n1. w\n> w\n"
 
 
-def test_wrapped_paragraph_becomes_one_line() -> None:
-    assert run("Перший рядок абзацу\nпродовження абзацу.\n") == "w w w w w.\n"
+def test_a_wrapped_sentence_becomes_one_line() -> None:
+    backend = FakeBackend()
+    first = "Перший рядок абзацу, який перенесено через ширину сторінки редактора"
+    run(f"{first}\nпродовження того самого речення.\n", backend)
+    assert backend.calls[0][0] == [f"{first} продовження того самого речення."]
+
+
+def test_a_line_per_field_stays_a_line_per_field() -> None:
+    text = "Отримувач: Іван Петренко\nМісто: Кривий Ріг\nСума: 4500 гривень\n"
+    assert run(text) == "w: w w\nw: w w\nw: 4500 w\n"
+
+
+def test_every_sentence_goes_to_the_model_on_its_own() -> None:
+    backend = FakeBackend()
+    run("Нічого не чіпай. Спочатку покажи план.\n", backend)
+    assert backend.calls[0][0] == ["Нічого не чіпай.", "Спочатку покажи план."]
+
+
+class Answers(FakeBackend):
+    """Gives each sentence the answer listed for it (``Test.`` if none)."""
+
+    def __init__(self, answers: dict[str, str]) -> None:
+        super().__init__()
+        self.answers = answers
+
+    def translate(self, texts: list[str], sources: list[str]) -> list[str]:
+        return [self.answers.get(text, "Test.") for text in texts]
+
+
+@pytest.mark.parametrize(
+    ("source", "answer"),
+    [
+        ("Сервер падає щоразу після оновлення.", ""),  # nothing came back
+        ("Сервер падає щоразу після кожного оновлення системи.", "Server."),  # cut short
+        ("Ми були біля моря всю відпустку.", "sea near sea near sea near sea near sea."),
+        ("Не оновлюйте його до понеділка.", "Update it on Monday."),  # negation lost
+    ],
+)
+def test_a_doubtful_sentence_keeps_the_whole_unit(source: str, answer: str) -> None:
+    text = f"Увага всім. {source}\n"
+    assert run(text, Answers({source: answer})) == text
+
+
+def test_a_kept_negation_is_accepted() -> None:
+    source = "Не оновлюйте його до понеділка."
+    answers = Answers({source: "Don't update until Monday."})
+    assert run(f"{source}\n", answers) == "Don't update until Monday.\n"
+
+
+def test_service_blocks_are_never_translated() -> None:
+    backend = FakeBackend()
+    reminder = "<system-reminder>\nПравила проєкту: не комітити.\n</system-reminder>"
+    rules = "<user_instructions>\nНе пушити.\n</user_instructions>"
+    out = run(f"{reminder}\nДодай тест.\n{rules}\n", backend)
+    assert out == f"{reminder}\nw w.\n{rules}\n"
+    assert backend.calls[0][0] == ["Додай тест."]
+
+
+def test_an_unclosed_service_block_is_left_to_the_end() -> None:
+    text = "<system-reminder>\nПравила проєкту.\n"
+    assert run(text) == text
+
+
+def test_a_long_run_without_sentence_ends_is_cut_to_fit() -> None:
+    backend = FakeBackend()
+    run("- " + "море, біля якого ми були " * 60 + "\n", backend)
+    assert all(len(piece) <= MAX_PIECE_CHARS for piece in backend.calls[0][0])
+
+
+def test_the_note_appears_only_after_a_translation() -> None:
+    compressor = TranslateCompressor(FakeBackend(), count=len)
+    compressor.compress(Document("Plain English.\n"), 1)
+    assert compressor.note() is None
+    compressor.compress(Document("Текст тут.\n"), 1)
+    note = compressor.note()
+    assert note is not None
+    assert "machine-translated" in note.text
+
+
+def test_an_approximate_counter_is_announced_once() -> None:
+    warnings: list[str] = []
+    compressor = TranslateCompressor(FakeBackend(), warn=warnings.append)
+    compressor.compress(Document("Український текст тут.\n"), 1)
+    compressor.compress(Document("Ще один український текст.\n"), 1)
+    assert len(warnings) == 1
+    assert "characters / 4" in warnings[0]
 
 
 def test_crlf_is_kept() -> None:
@@ -266,7 +350,7 @@ def test_cli_translate_flag(runner: CliRunner, monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(translate_module, "load_backend", FakeBackend)
     result = runner.invoke(cli, ["--translate", "-l", "1"], input="Привіт світ.\n")
     assert result.exit_code == 0
-    assert result.stdout == "w w.\n"
+    assert result.stdout == "w w.\n" + translate_module.NOTE
 
 
 def test_cli_translate_from(runner: CliRunner, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -50,6 +50,7 @@ class Pipeline:
         *,
         planner: Planner | None = None,
         trailer: Document | None = None,
+        closing: Callable[[], Document | None] | None = None,
         warn: Callable[[str], None] = messages.warn,
     ) -> None:
         self._reader = reader
@@ -59,6 +60,7 @@ class Pipeline:
         self._reporter = reporter
         self._planner = planner
         self._trailer = trailer  # written after the last document (--brief, --lazy, --dedent)
+        self._closing = closing  # a note known only after the documents (--translate)
         self._warn = warn
         self._warned: set[str] = set()
 
@@ -76,15 +78,14 @@ class Pipeline:
             if self._reporter is not None:
                 self._reporter.record(doc, out, steps)
             count += 1
-        if self._trailer is not None and count:
-            self._writer.write(self._trailer)
+        closing = self._closing() if self._closing is not None else None
+        for note in (closing, self._trailer):
+            if note is None or not count:
+                continue
+            self._writer.write(note)
             if self._reporter is not None:
-                empty = Document("", path=self._trailer.path)
-                self._reporter.record(
-                    empty,
-                    self._trailer,
-                    [Step((self._trailer.path or "notes").strip("()"), self._trailer)],
-                )
+                empty = Document("", path=note.path)
+                self._reporter.record(empty, note, [Step((note.path or "notes").strip("()"), note)])
         if self._reporter is not None:
             self._reporter.finish()
         return count

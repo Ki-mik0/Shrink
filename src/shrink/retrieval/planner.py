@@ -65,6 +65,8 @@ class Planner:
         warn: Callable[[str], None] | None = None,
         names: frozenset[str] = frozenset(),
         expand: int = 0,
+        reserved: int = 0,
+        approximate: bool = False,
     ) -> None:
         if budget is not None and count is None:
             raise ValueError("a budget needs a token counter")
@@ -75,19 +77,30 @@ class Planner:
         self._warn = warn
         self._names = names  # --keep: only a starting point for --expand here
         self._expand = expand
+        self._reserved = reserved  # tokens of the notes written after the documents
+        self._approximate = approximate  # the counter only estimates
 
     def plan(self, docs: list[Document], level: int, compress: Compress) -> list[Plan]:
         plans = [Plan(doc, level, 0.0) for doc in docs]
         if self._query:
-            self._apply_query(plans, level)
+            self._fail_open("--query", lambda: self._apply_query(plans, level))
         if self._expand > 0:
-            self._apply_expand(plans)
+            self._fail_open("--expand", lambda: self._apply_expand(plans))
         if self._budget is not None:
             self._fit_budget(plans, compress)
         else:
             for plan in plans:
                 plan.output = compress(plan.doc, plan.level)
         return plans
+
+    def _fail_open(self, option: str, step: Callable[[], None]) -> None:
+        """Ranking and call graphs only choose what to keep: if one fails, the
+        files are still compressed and written."""
+        try:
+            step()
+        except (ValueError, RecursionError, MemoryError) as exc:
+            if self._warn is not None:
+                self._warn(f"{option} failed ({type(exc).__name__}); compressing without it")
 
     # ---------------------------------------------------------------- query
 
@@ -154,9 +167,16 @@ class Planner:
     def _fit_budget(self, plans: list[Plan], compress: Compress) -> None:
         assert self._budget is not None
         assert self._count is not None
+        if self._approximate and self._warn is not None:
+            self._warn(
+                f"--budget: token counts are estimates (characters / 4), so the output may "
+                f"be well over {self._budget} tokens, above all for non-English text, logs "
+                "and JSON; run `shrink --download tokenizer` for exact counts"
+            )
+        order = {id(plan): position for position, plan in enumerate(plans)}
         for plan in plans:
             self._measure(plan, compress)
-        total = sum(plan.tokens for plan in plans)
+        total = self._reserved + sum(plan.tokens for plan in plans)
         steps = 0
         while total > self._budget:
             candidates = [plan for plan in plans if plan.doc.keep or plan.level < MAX_LEVEL]
@@ -166,7 +186,7 @@ class Planner:
             widened = [plan for plan in candidates if plan.expanded and plan.level == MAX_LEVEL]
             plan = min(
                 widened or candidates,
-                key=lambda p: (p.relevance, -p.tokens, plans.index(p)),
+                key=lambda p: (p.relevance, -p.tokens, order[id(p)]),
             )
             if widened:
                 plan.doc = replace(plan.doc, keep=plan.doc.keep - plan.expanded)
@@ -179,14 +199,15 @@ class Planner:
             self._measure(plan, compress)
             total += plan.tokens - before
             steps += 1
+        mark = "~" if self._approximate else ""
         if total > self._budget:
             if self._warn is not None:
                 self._warn(
-                    f"budget of {self._budget} tokens not reached: {total} tokens at the "
+                    f"budget of {self._budget} tokens not reached: {mark}{total} tokens at the "
                     "strongest compression; nothing was cut off"
                 )
         else:
-            self._say(f"budget: {total} of {self._budget} tokens after {steps} step(s)")
+            self._say(f"budget: {mark}{total} of {self._budget} tokens after {steps} step(s)")
 
     def _measure(self, plan: Plan, compress: Compress) -> None:
         assert self._count is not None
@@ -233,7 +254,7 @@ def _chunks(index: int, doc: Document) -> list[_Chunk]:
 
         try:
             found = functions(doc.text)
-        except (SyntaxError, ValueError):
+        except (SyntaxError, ValueError, RecursionError, MemoryError):
             found = []
         if found:
             return [_Chunk(index, name, f"{label} {name} {source}") for name, source in found]

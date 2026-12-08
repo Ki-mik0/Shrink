@@ -46,6 +46,15 @@ _DATE = r"\d{4}[-/]\d{2}[-/]\d{2}"
 _MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
 _STAMP = rf"(?:{_DATE}[T ]{_TIME}{_ZONE}|{_DATE}|{_MONTH} [ \d]\d {_TIME}|{_TIME}{_ZONE})"
 _TIMESTAMP = re.compile(rf"^(?:\[{_STAMP}\]|\({_STAMP}\)|{_STAMP})(?:\s*[-|:]\s*|\s+|$)")
+# What level 2 removes: a stamp with a time of day, in front of something else. A
+# bare date, or a line that is only a stamp, is data (a list of holidays, a table).
+_BETWEEN = r"(?:T|[ \t]+(?:-[ \t]+)?)"  # between the date and the time
+_CLOCK = rf"(?:{_DATE}{_BETWEEN}{_TIME}{_ZONE}|{_MONTH} [ \d]\d {_TIME}|{_TIME}{_ZONE})"
+_PREFIX_STAMP = re.compile(
+    rf"^(?:\[{_DATE}\][ \t]*\[{_TIME}{_ZONE}\]|\[{_CLOCK}\]|\({_CLOCK}\)|{_CLOCK})"
+    # a zone alone is not content
+    r"(?:\s*[-|:]\s*|\s+)(?=(?!(?:UTC|GMT)\b|(?:[A-Z]{3,4}|[+-]\d{4})\s*$)\S)"
+)
 _LOW_LEVEL = re.compile(
     r"^\W{0,3}(?:DEBUG|TRACE|VERBOSE|INFO)\b|\blevel=(?:debug|trace|info)\b",
 )
@@ -96,7 +105,7 @@ def compress_log(text: str, level: int) -> str:
 def _one_pass(body: str, level: int) -> str:
     lines = [_clean(line) for line in body.split("\n")]
     if level >= 2:
-        lines = [_TIMESTAMP.sub("", line, count=1) for line in lines]
+        lines = [_PREFIX_STAMP.sub("", line, count=1) for line in lines]
     lines = _merge_repeats(lines)
     if level >= 2:
         lines = _merge_blocks(lines)

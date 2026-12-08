@@ -30,9 +30,11 @@ from __future__ import annotations
 
 import ast
 import contextlib
+import io
 import itertools
 import re
-from collections import defaultdict
+import tokenize
+from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 
@@ -44,6 +46,43 @@ _GAP_HTML = re.compile(r"^<!--\s*\.\.\.[^>]*-->$")
 _STUB_JS = "/* ... */"
 _UNIQUE_TAGS = ("title", "head", "body", "header", "nav", "main", "footer", "h1", "form")
 _HEAD_TAGS = ("link", "meta", "style", "title", "base")
+# Quoted strings: their spaces are part of the code.
+_STRING = re.compile(r"""("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)""")
+_EMPTY_STUB = re.compile(r"\{\s*/\*\s*\.\.\.\s*\*/\s*\}")
+# A comment line that says code was left out. "...and so on", with a word glued to
+# the dots, is a sentence going on from the line above, not a marker.
+_LEFT_OUT = re.compile(r"^\s*(?://|#|--|/\*|<!--)\s*\.\.\.(?![^\W\d_])")
+_GAP_COMMENT = re.compile(r"<!--\s*\.\.\.[^>]*-->")
+# Files shrink does not parse, where such a comment line still stands for code.
+_COMMENTED = (
+    ".ts",
+    ".tsx",
+    ".vue",
+    ".svelte",
+    ".yml",
+    ".yaml",
+    ".toml",
+    ".ini",
+    ".cfg",
+    ".sh",
+    ".ps1",
+    ".sql",
+    ".go",
+    ".rs",
+    ".java",
+    ".kt",
+    ".swift",
+    ".c",
+    ".h",
+    ".cpp",
+    ".hpp",
+    ".cs",
+    ".rb",
+    ".php",
+    ".scss",
+    ".less",
+)
+_NOT_METHODS = ("if", "for", "while", "switch", "catch", "with", "function", "await")
 
 
 class RestoreError(ValueError):
@@ -112,6 +151,51 @@ class Item:
 
 def _norm(text: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
+
+
+def _squeezed(text: str) -> str:
+    """``_norm`` that keeps the spaces inside strings: for comparing JavaScript,
+    CSS and HTML, where indentation means nothing."""
+    parts = _STRING.split(text)
+    parts[::2] = [re.sub(r"\s+", " ", part) for part in parts[::2]]
+    return "".join(parts).strip()
+
+
+def _nested(text: str) -> str:
+    """``_squeezed`` that also keeps how deep every line is, whatever the width of
+    one level: for comparing Python, where moving a line out of a loop is a change."""
+    levels: list[int] = []
+    brackets = 0
+    out = []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        depth = "+"  # a line inside brackets: its indentation is free
+        if brackets <= 0:
+            width = len(line) - len(line.lstrip(" \t"))
+            while levels and width < levels[-1]:
+                levels.pop()
+            if not levels or width > levels[-1]:
+                levels.append(width)
+            depth = str(len(levels) - 1)
+        out.append(f"{depth} {_squeezed(line)}")
+        code = "".join(_STRING.split(line)[::2]).split("#")[0]
+        brackets += sum(code.count(c) for c in "([{") - sum(code.count(c) for c in ")]}")
+    return "\n".join(out)
+
+
+def _exact(text: str) -> str:
+    """For files shrink does not parse (YAML, Makefile ...): only trailing blanks
+    may differ."""
+    return "\n".join(line.rstrip() for line in text.split("\n")).strip("\n")
+
+
+_COMPARE: dict[str, Callable[[str], str]] = {
+    "python": _nested,
+    "js": _squeezed,
+    "css": _squeezed,
+    "html": _squeezed,
+}
 
 
 def _match(orig: list[Item], answer: list[Item]) -> list[int | None]:
@@ -288,7 +372,7 @@ def _spaced(text: str, blank: int) -> str:
 
 
 def _count(report: Report, old: str, new: str) -> None:
-    if _norm(new) == _norm(old):
+    if _nested(new) == _nested(old):
         report.kept += 1
     else:
         report.replaced += 1
@@ -328,15 +412,17 @@ def _index(views: list[str], items_of: Callable[[str], list[Item]]) -> Views:
             continue
         for item in items:
             if item.key is not None:
-                index[(item.key,)].add(_norm(item.text))
+                index[(item.key,)].add(_squeezed(item.text))
     return index
 
 
-def _seen(views: Views, path: tuple[str, ...], item: Item) -> bool:
+def _seen(
+    views: Views, path: tuple[str, ...], item: Item, compare: Callable[[str], str] = _squeezed
+) -> bool:
     if item.key is None:
         return False
     where = (*path, item.key)
-    return _norm(item.text) in views.get(where, set())
+    return compare(item.text) in views.get(where, set())
 
 
 def _join(pieces: list[str]) -> str:
@@ -486,14 +572,14 @@ def _index_body(
         if item.key is None:
             continue
         path = (*prefix, item.key)
-        index[path].add(_norm(item.text))
+        index[path].add(_nested(item.text))
         if isinstance(item.node, ast.ClassDef):
             parts = _class_parts(src, item.node, item)
             if parts is None:
                 continue
             header, member_start, _ = parts
             header_path = (*path, "<header>")
-            index[header_path].add(_norm(header))
+            index[header_path].add(_nested(header))
             end = src.line_start(item.row) + len(item.text)
             _index_body(src, item.node.body, (member_start, end), path, index)
 
@@ -515,7 +601,7 @@ class _PyMerge:
 
     def _body(self, orig_items: list[Item], ans_items: list[Item], prefix: tuple[str, ...]) -> str:
         def combine(old: Item, new: Item) -> str:
-            if _seen(self.views, prefix, new):
+            if _seen(self.views, prefix, new, _nested):
                 return old.text  # unchanged from what the model was shown
             if isinstance(old.node, ast.ClassDef) and isinstance(new.node, ast.ClassDef):
                 return self._class(old, new, prefix)
@@ -538,7 +624,7 @@ class _PyMerge:
         header, new_start, new_indent = new_parts
         path = (*prefix, str(new.key))
         header_path = (*path, "<header>")
-        if _norm(header) in self.views.get(header_path, set()):
+        if _nested(header) in self.views.get(header_path, set()):
             header = old_header
         old_end = self.orig.line_start(old.row) + len(old.text)
         new_end = self.answer.line_start(new.row) + len(new.text)
@@ -784,6 +870,7 @@ class _JsBody:
     path: tuple[str, ...]  # names of the enclosing classes, objects and functions, then ``name``
     start: int  # offsets of the ``{...}`` block
     end: int
+    method: bool = False  # matched by its whole path only
 
 
 def _js_bodies(src: str, base: int = 0) -> list[_JsBody]:
@@ -802,21 +889,23 @@ def _js_bodies(src: str, base: int = 0) -> list[_JsBody]:
                 enclosing.pop()
             continue
         if i in found:
-            name, close = found[i]
+            name, close, method = found[i]
             path = (*(label for label in enclosing if label is not None), name)
-            bodies.append(_JsBody(name, path, base + offs[i], base + offs[close] + 1))
+            bodies.append(_JsBody(name, path, base + offs[i], base + offs[close] + 1, method))
             enclosing.append(name)
         else:
             enclosing.append(_block_label(toks, i))
     return bodies
 
 
-def _function_blocks(toks: list[web.Tok]) -> dict[int, tuple[str, int]]:
-    """Index of the ``{`` of every function body -> (name, index of its ``}``)."""
-    found: dict[int, tuple[str, int]] = {}
+def _function_blocks(toks: list[web.Tok]) -> dict[int, tuple[str, int, bool]]:
+    """Index of the ``{`` of every function body -> (name, index of its ``}``,
+    whether it is a method)."""
+    found: dict[int, tuple[str, int, bool]] = {}
     for i, tok in enumerate(toks):
         key: str | None = None
         body = None
+        method = False
         if tok.kind == "word" and tok.text == "function":
             close = web._matching_after(toks, i, "(", ")")
             if close is None:
@@ -834,11 +923,38 @@ def _function_blocks(toks: list[web.Tok]) -> dict[int, tuple[str, int]]:
             p = _prev(toks, i)
             start = _open_paren(toks, p) if p >= 0 and toks[p].text == ")" else p
             key = _assigned_name(toks, start) if start >= 0 else None
-        if body is None:
+        elif tok.kind == "punct" and tok.text == ")":
+            key = _method_name(toks, i)
+            method = True
+            body = None if key is None else web._block_after(toks, i)
+        if body is None or body[0] in found:
             continue
         open_, close_ = body
-        found[open_] = (key or _line_prefix(toks, open_), close_)
+        found[open_] = (key or _line_prefix(toks, open_), close_, method)
     return found
+
+
+def _method_name(toks: list[web.Tok], close: int) -> str | None:
+    """``name`` when ``close`` ends the parameters of ``name(...) {``."""
+    after = _next_sig(toks, close)
+    if after >= len(toks) or toks[after].text != "{":
+        return None
+    paren = _open_paren(toks, close)
+    name = _prev(toks, paren) if paren > 0 else -1
+    if name < 0 or toks[name].kind != "word" or toks[name].text in _NOT_METHODS:
+        return None
+    before = _prev(toks, name)
+    if before >= 0 and toks[before].text in ("function", "*"):
+        before = _prev(toks, before)
+        if before >= 0 and toks[before].text == "function":
+            return None  # found from the word "function"
+    # ``get x``, ``set x`` and ``static x`` are different members
+    words = [toks[name].text]
+    while before >= 0 and toks[before].text in ("get", "set", "static", "async", "*"):
+        if toks[before].text in ("get", "set", "static"):
+            words.insert(0, toks[before].text)
+        before = _prev(toks, before)
+    return " ".join(words)
 
 
 def _block_label(toks: list[web.Tok], i: int) -> str | None:
@@ -864,13 +980,15 @@ def _js_originals(originals: list[_JsBody], answer: list[_JsBody]) -> list[list[
     by_name: dict[str, list[int]] = defaultdict(list)
     for i, body in enumerate(originals):
         by_path[body.path].append(i)
-        by_name[body.name].append(i)
+        if not body.method:
+            by_name[body.name].append(i)
     asked: dict[tuple[str, ...], list[int]] = defaultdict(list)
     for j, body in enumerate(answer):
         asked[body.path].append(j)
     found: list[list[int]] = []
     for j, body in enumerate(answer):
-        same = by_path.get(body.path) or by_name.get(body.name, [])
+        # A new ``render()`` of a class is not the file's function ``render``.
+        same = by_path.get(body.path) or ([] if body.method else by_name.get(body.name, []))
         if len(same) > 1 and body.path in by_path and len(asked[body.path]) == len(same):
             same = [same[asked[body.path].index(j)]]
         found.append(list(same))
@@ -1033,6 +1151,16 @@ def _js_key(text: str) -> tuple[str | None, bool]:
     return None, False
 
 
+def _whole_jsx(original: str, answer: str, partial: bool) -> str:
+    """JSX cannot be merged by name: only a complete file can be written."""
+    marks = re.compile(r"/\*\s*\.\.\.|//\s*\.\.\.")
+    if partial or len(marks.findall(answer)) > len(marks.findall(original)):
+        raise RestoreError(
+            "JSX cannot be merged: ask for the whole file as '## File:', with nothing left out"
+        )
+    return answer
+
+
 def restore_js(
     original: str | None,
     answer: str,
@@ -1042,6 +1170,8 @@ def restore_js(
 ) -> str:
     try:
         ans_items = _js_items(answer)
+    except web.JsxError:
+        return _whole_jsx(original or "", answer, partial)
     except web.LexError as exc:
         raise RestoreError(f"the answer cannot be read as JavaScript: {exc}") from None
     text = answer
@@ -1382,6 +1512,88 @@ def insert_fragment(original: str, block: str) -> str:
     return "".join(out)
 
 
+# ------------------------------------------------------------------ gaps left behind
+
+
+def _gap_lines(text: str, kind: str | None) -> Counter[str]:
+    """The lines of ``text`` that only say something was left out."""
+    if kind == "python":
+        return Counter(line.strip() for line in _comment_lines(text) if _LEFT_OUT.match(line))
+    # ``{/* ... */}`` blocks are counted apart (see :func:`_refuse_leftover_gaps`).
+    text = _EMPTY_STUB.sub("{}", text)
+    found = Counter(line.strip() for line in text.splitlines() if _LEFT_OUT.match(line))
+    if kind == "html":
+        found.update(
+            comment for comment in _GAP_COMMENT.findall(text) if found[comment.strip()] == 0
+        )
+    return found
+
+
+def _comment_lines(text: str) -> list[str]:
+    """The lines of Python code that hold only a comment: ``# ...`` inside a string
+    is text."""
+    try:
+        return [
+            tok.line
+            for tok in tokenize.generate_tokens(io.StringIO(text).readline)
+            if tok.type == tokenize.COMMENT and tok.line.lstrip().startswith("#")
+        ]
+    except (SyntaxError, ValueError, tokenize.TokenError):
+        return text.splitlines()
+
+
+def _holes(text: str) -> int:
+    """``...`` standing where code was left out: among other statements, or as all
+    there is of a loop, branch or handler. A function or class that is only ``...``
+    is a stub, not a hole."""
+    try:
+        tree = ast.parse(text)
+    except (SyntaxError, ValueError):
+        return 0
+    stubs = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    count = 0
+    for node in ast.walk(tree):
+        for name in ("body", "orelse", "finalbody"):
+            body = getattr(node, name, None)
+            if not isinstance(body, list):
+                continue
+            ellipses = sum(1 for stmt in body if _is_ellipsis(stmt))
+            if not ellipses:
+                continue
+            others = any(not _is_ellipsis(s) and not _is_docstring(s) for s in body)
+            if isinstance(node, ast.ExceptHandler) and not others:
+                continue  # ``except ImportError: ...``
+            if isinstance(node, ast.ClassDef) and all(
+                isinstance(s, ast.AnnAssign) or _is_ellipsis(s) or _is_docstring(s) for s in body
+            ):
+                continue  # a protocol or a record: fields and ``...``
+            if others or not isinstance(node, stubs):
+                count += ellipses
+    return count
+
+
+def _refuse_leftover_gaps(original: str, text: str, path: str, report: Report) -> None:
+    """A gap marker nothing filled in would be written as is, losing the code it
+    stands for; one the file already had is its own."""
+    kind = indent.kind_of(path)
+    if text == original or (kind not in _RESTORERS and not path.lower().endswith(_COMMENTED)):
+        return
+    left = _gap_lines(text, kind) - _gap_lines(original, kind)
+    if kind == "python" and _holes(text) > _holes(original):
+        left["..."] += 1
+    if kind != "python":
+        # Stub bodies with nothing to fill them are reported by name; any other empty
+        # marker block (an object, a class) would disappear without a word.
+        stubs = len(_EMPTY_STUB.findall(text)) - len(_EMPTY_STUB.findall(original))
+        if stubs > len(report.unresolved):
+            left["{/* ... */}"] += 1
+    if left:
+        raise RestoreError(
+            f"{next(iter(left))!r} marks left-out code that cannot be filled in from the "
+            "file; ask for that part in full"
+        )
+
+
 # ------------------------------------------------------------------ entry point
 
 _RESTORERS = {"python": restore_python, "js": restore_js, "html": restore_html, "css": restore_css}
@@ -1436,8 +1648,9 @@ def restore(
         except (SyntaxError, ValueError):
             text = answer
     views = views_of(original, path) if original is not None else []
-    unchanged = {_norm(view) for view in [*views, *([] if shown is None else [shown])]}
-    if original is not None and (_norm(text) in unchanged or _norm(answer) in unchanged):
+    compare = _COMPARE.get(kind or "", _exact)
+    unchanged = {compare(view) for view in [*views, *([] if shown is None else [shown])]}
+    if original is not None and (compare(text) in unchanged or compare(answer) in unchanged):
         text = original  # the file as it was shown: nothing changed
     else:
         if partial and original is not None:
@@ -1451,6 +1664,7 @@ def restore(
         rejector = _REJECTORS.get(kind or "")
         if rejector is not None and shown is not None and original is not None:
             text = rejector(original, text, shown, report)
+        _refuse_leftover_gaps(original or "", text, path, report)
     if original is None:
         report.status = "new"
     else:

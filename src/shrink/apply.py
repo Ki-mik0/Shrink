@@ -27,13 +27,13 @@ import shutil
 import sys
 import uuid
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import TextIO
 
 import click
 
-from shrink import messages
+from shrink import indent, messages
 from shrink.restore import (
     Report,
     Restored,
@@ -49,8 +49,11 @@ EXIT_FAILED = 1
 BOM = "\ufeff"
 
 
-_HEADING = re.compile(r"(?m)^## (File|Patch): (\S[^\n]*?)[ \t]*$")
-_BLOCK = re.compile(r"(?ms)^(`{3,})[^\n`]*\n(.*?)^\1[ \t]*$")
+_HEADING = re.compile(r"## (File|Patch): (\S.*?)[ \t]*$")
+_FENCE = re.compile(r"(`{3,}(?=[^`]*$)|~{3,})(.*)$")
+# Code that a block cut short by a fence of its own would leave unparsable,
+# so blocks after the first are only examples.
+_PARSED = ("python", "js")
 # "```html<!doctype html>": models sometimes glue the first line to the fence.
 _GLUED = re.compile(r"(?m)^(`{3,})(html|javascript|js|jsx|python|py|css)(?=[^\s`\w+-])")
 
@@ -69,23 +72,99 @@ def normalize_path(path: str) -> str:
     return PurePosixPath(path).as_posix() if path else ""
 
 
+@dataclass
+class _Part:
+    kind: str  # "File" or "Patch"
+    path: str
+    blocks: list[str] = field(default_factory=list)
+    openers: list[tuple[str, str]] = field(default_factory=list)  # (fence, language)
+    problem: str | None = None
+
+
+def _parts(text: str) -> tuple[list[_Part], list[str]]:
+    """The headings of an answer with their code blocks, and the headings that were
+    swallowed by a block no file owns. Line by line, so that a heading quoted inside
+    a file's block is part of that file."""
+    parts: list[_Part] = []
+    lost: list[str] = []
+    part: _Part | None = None
+    fence = ""  # what opened the block we are in
+    language = ""
+    block: list[str] = []
+    for line in text.split("\n"):
+        found = _FENCE.match(line.rstrip())
+        if fence:
+            if found and found.group(1).startswith(fence) and not found.group(2).strip():
+                if part is not None:
+                    part.blocks.append("".join(f"{row}\n" for row in block))
+                    part.openers.append((fence, language))
+                fence = ""
+                continue
+            if found and found.group(1) == fence and part is not None:
+                part.problem = (
+                    "a code block holds another with the same fence, so where the file "
+                    "ends is unclear; ask for a longer outer fence"
+                )
+            # A block before the first heading, or after a file already has its code,
+            # is prose: a heading in it means the fences are out of step.
+            if (part is None or part.blocks) and (heading := _HEADING.match(line)):
+                lost.append(heading.group(2).strip())
+            block.append(line)
+        elif found and (found.group(1)[0] == "`" or (part is not None and not part.blocks)):
+            # tildes in prose underline a title; they open only a file's block
+            fence, language, block = found.group(1), found.group(2).strip(), []
+        elif heading := _HEADING.match(line):
+            part = _Part(heading.group(1), normalize_path(heading.group(2).strip().strip("`")))
+            parts.append(part)
+    if fence and part is not None:
+        part.problem = "the code block is not closed (was the answer cut off?)"
+    for part in parts:
+        if not part.blocks:
+            part.problem = part.problem or "no complete code block after the heading"
+        elif part.problem is None and _may_be_cut(part):
+            part.problem = (
+                "several code blocks, so the file's own fences may have cut it; ask for "
+                "a longer outer fence"
+            )
+    return parts, lost
+
+
+def _may_be_cut(part: _Part) -> bool:
+    """Whether a later block of a ``## File:`` section may be the tail of the file:
+    a bare fence after a three-mark one. A block that names a language ("Run it:"
+    and ``bash``), or follows a longer fence, is an example."""
+    if part.kind != "File" or len(part.openers[0][0]) > 3:
+        return False
+    if indent.kind_of(part.path) in _PARSED:
+        return False
+    return any(not language for _, language in part.openers[1:])
+
+
+def parse_sections(text: str) -> tuple[list[Section], list[str]]:
+    """Every section that can be trusted, and what is wrong with the others."""
+    text = text.removeprefix(BOM).replace("\r\n", "\n")
+    found: list[Section] = []
+    parts, lost = _parts(_GLUED.sub(r"\1\2\n", text))
+    problems = [
+        f"{path}: its heading is inside a code block, so it was not read (a stray fence, "
+        "or the whole answer wrapped in one?)"
+        for path in lost
+    ]
+    for part in parts:
+        if part.problem is not None:
+            problems.append(f"{part.path}: {part.problem}")
+        elif part.kind == "File":
+            found.append(Section(part.path, part.blocks[0]))
+        else:
+            found += [Section(part.path, block, partial=True) for block in part.blocks]
+    return found, problems
+
+
 def answer_sections(text: str) -> list[Section]:
     """Every ``## File:`` and ``## Patch:`` block, in order. A patch may hold
     several code blocks (an import, then lines for inside a function); each
     becomes a section of its own, applied in turn."""
-    text = _GLUED.sub(r"\1\2\n", text.replace("\r\n", "\n"))
-    headings = list(_HEADING.finditer(text))
-    found: list[Section] = []
-    ends = [heading.start() for heading in headings[1:]] + [len(text)] * bool(headings)
-    for heading, end in zip(headings, ends, strict=True):
-        body = text[heading.end() : end]
-        blocks = [match.group(2) for match in _BLOCK.finditer(body)]
-        path = normalize_path(heading.group(2).strip().strip("`"))
-        if heading.group(1) == "File":
-            found += [Section(path, blocks[0])] if blocks else []
-        else:
-            found += [Section(path, block, partial=True) for block in blocks]
-    return found
+    return parse_sections(text)[0]
 
 
 def answer_files(text: str) -> list[tuple[str, str]]:
@@ -95,7 +174,8 @@ def answer_files(text: str) -> list[tuple[str, str]]:
 
 def context_files(text: str) -> dict[str, str]:
     """``{path: text}`` of the packed context shrink wrote for the model."""
-    lines = _without_trailer(text.replace("\r\n", "\n").splitlines(keepends=True))
+    text = text.removeprefix(BOM).replace("\r\n", "\n")
+    lines = _without_trailer(text.splitlines(keepends=True))
     docs = make_splitter(AUTO, None).split(lines)
     return {
         normalize_path(doc.path): doc.text.removeprefix(BOM) for doc in docs if doc.path is not None
@@ -154,14 +234,24 @@ def merge_sections(
     return done, errors
 
 
+def _is_git(name: str) -> bool:
+    """``.git`` as Windows and macOS would read it: any case, trailing dots and
+    spaces ignored, or its 8.3 short name."""
+    name = name.rstrip(". ").lower()
+    return name == ".git" or re.fullmatch(r"git~\d+", name) is not None
+
+
 def safe_target(root: Path, path: str) -> Path | None:
-    """The file ``path`` names under ``root``, or ``None`` if it would leave it."""
+    """The file ``path`` names under ``root``, or ``None`` if it would leave it or
+    reach into ``.git`` (a hook written there runs at the next commit)."""
     if not path or path.startswith("/") or ":" in path or ".." in path.split("/"):
         return None
     target = (root / path).resolve()
     try:
-        target.relative_to(root.resolve())
+        inside = target.relative_to(root.resolve())
     except ValueError:
+        return None
+    if any(_is_git(part) for part in (*path.split("/"), *inside.parts)):
         return None
     return target
 
@@ -245,11 +335,16 @@ def apply_answer(
 ) -> tuple[list[Report], list[str]]:
     """Restore and write every file of an answer; returns the reports and the errors.
     With an error nothing is written, unless ``keep_going``."""
-    errors: list[str] = []
+    found, errors = parse_sections(text)
+    shown = None if context is None else context_files(context)
     sections = []
-    for section in answer_sections(text):
+    for section in found:
         if safe_target(root, section.path) is None:
-            errors.append(f"{section.path}: outside the repository, skipped")
+            errors.append(f"{section.path}: outside the repository or inside .git, skipped")
+        elif shown is not None and section.path not in shown and (root / section.path).is_file():
+            _unguarded(section, errors)
+            if section.partial:
+                sections.append(section)
         else:
             sections.append(section)
     originals: dict[str, _File] = {}
@@ -259,7 +354,6 @@ def apply_answer(
             originals[path] = _read(root / path)
         return originals[path].text
 
-    shown = None if context is None else context_files(context)
     merged, failed = merge_sections(sections, read, shown)
     errors += [f"{path}: {why}" for path, why in failed.items()]
     reports: list[Report] = []
@@ -286,8 +380,21 @@ def apply_answer(
     return reports, errors
 
 
+def _unguarded(section: Section, errors: list[str]) -> None:
+    """A file that exists but is not in ``--context``: invented code in it cannot be
+    told apart from a change. A patch only replaces what it names, so it warns."""
+    why = (
+        f"{section.path}: the file exists but is not in --context, so invented code cannot "
+        "be rejected (check the path prefix, or leave --context out)"
+    )
+    if section.partial:
+        messages.warn(why)
+    else:
+        errors.append(why)
+
+
 @click.command(context_settings={"help_option_names": ["-h", "--help"]})
-@click.argument("answer", type=click.File("r", encoding="utf-8"), default="-")
+@click.argument("answer", type=click.File("r", encoding="utf-8-sig"), default="-")
 @click.option(
     "--root",
     type=click.Path(file_okay=False, path_type=Path),
@@ -297,7 +404,7 @@ def apply_answer(
 )
 @click.option(
     "--context",
-    type=click.File("r", encoding="utf-8"),
+    type=click.File("r", encoding="utf-8-sig"),
     help="The text the model was given (shrink's output). Functions it only saw as "
     "stubs keep the file's own code, and nothing is removed from existing files.",
 )

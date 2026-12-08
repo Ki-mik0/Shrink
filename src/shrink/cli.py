@@ -11,6 +11,7 @@ import errno
 import os
 import re
 import sys
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 import click
@@ -24,6 +25,7 @@ from shrink.pipeline import Pipeline, Reporter
 
 if TYPE_CHECKING:
     from shrink.compressors.base import Compressor
+    from shrink.compressors.translate import TranslateCompressor
     from shrink.document import Document
     from shrink.observability.stats import Price
     from shrink.pipeline import Planner
@@ -162,17 +164,22 @@ def _build_planner(  # noqa: PLR0917 - mirrors the options
     verbose: bool,
     names: frozenset[str],
     expand: int,
+    notes: Sequence[Document] = (),
 ) -> Planner | None:
-    """``names``: ``--keep`` functions to expand from (empty below the skeleton level)."""
+    """``names``: ``--keep`` functions to expand from (empty below the skeleton level).
+    ``notes``: what is written after the files and so counts against the budget."""
     if not query and budget is None and not (names and expand):
         return None
     from shrink.retrieval.planner import Planner
 
     count = None
+    reserved, approximate = 0, False
     if budget is not None:
         from shrink.observability.stats import make_counter
 
-        count = make_counter(encoding).count
+        counter = make_counter(encoding)
+        count, approximate = counter.count, counter.approximate
+        reserved = sum(count(note.text) for note in notes)
     return Planner(
         query=query,
         budget=budget,
@@ -181,6 +188,8 @@ def _build_planner(  # noqa: PLR0917 - mirrors the options
         warn=messages.warn,
         names=names,
         expand=expand,
+        reserved=reserved,
+        approximate=approximate,
     )
 
 
@@ -192,20 +201,43 @@ def _answer_notes(*, brief: bool, lazy: bool, dedent: bool, patch: bool) -> Docu
     return notes_document(brief=brief, lazy=lazy, dedent=dedent, patch=patch)
 
 
-def _build_compressor(  # noqa: PLR0917 - mirrors the options
+def _budget_notes(
+    trailer: Document | None, translator: TranslateCompressor | None
+) -> list[Document]:
+    """The notes that may follow the output (the translation note only might, but
+    a budget has to hold either way)."""
+    notes = [] if trailer is None else [trailer]
+    if translator is not None:
+        from shrink.compressors.translate import NOTE
+        from shrink.document import Document
+
+        notes.append(Document(NOTE))
+    return notes
+
+
+def _build_translator(translate: bool, languages: str | None) -> TranslateCompressor | None:
+    if not translate:
+        return None
+    from shrink.compressors.translate import TranslateCompressor
+
+    only = frozenset(code.strip() for code in languages.split(",")) if languages else None
+    return TranslateCompressor(only=only)
+
+
+def _build_compressor(
     mode: list[str],
-    translate: bool,
-    languages: str | None,
+    translator: TranslateCompressor | None,
     no_docs: bool = False,
     dedent: bool = False,
-    keep: str | None = None,
+    keep: set[str] | None = None,
 ) -> Compressor:
+    """``keep``: the --keep names; those found in the input are removed from it."""
     compressor = default_registry.create_chain(mode)
     if keep:
         from shrink.compressors.keep import KeepCompressor
 
-        compressor = KeepCompressor(compressor, _names(keep))
-    if not (translate or no_docs or dedent):
+        compressor = KeepCompressor(compressor, frozenset(keep), keep)
+    if not (translator or no_docs or dedent):
         return compressor
     from shrink.compressors.chain import ChainCompressor
 
@@ -214,11 +246,8 @@ def _build_compressor(  # noqa: PLR0917 - mirrors the options
         from shrink.compressors.nodocs import NoDocsCompressor
 
         members.append(NoDocsCompressor())
-    if translate:
-        from shrink.compressors.translate import TranslateCompressor
-
-        only = frozenset(code.strip() for code in languages.split(",")) if languages else None
-        members.append(TranslateCompressor(only=only))
+    if translator is not None:
+        members.append(translator)
     if dedent:
         from shrink.compressors.dedent import DedentCompressor
 
@@ -299,8 +328,9 @@ def _build_compressor(  # noqa: PLR0917 - mirrors the options
 @click.option(
     "--translate",
     is_flag=True,
-    help="After the mode, translate prose in any language to English with a local "
-    "model, where that saves tokens (needs --download translate once).",
+    help="Experimental: after the mode, translate prose in any language to English "
+    "with a local model, where that saves tokens. Machine translation can change the "
+    "meaning (needs --download translate once).",
 )
 @click.option(
     "--translate-from",
@@ -336,8 +366,8 @@ def _build_compressor(  # noqa: PLR0917 - mirrors the options
 @click.option(
     "--keep",
     metavar="NAMES",
-    help="Functions to keep whole at level 3, e.g. the ones the task changes: "
-    "create_app,Store.open.",
+    help="Python functions to keep whole at level 3, e.g. the ones the task changes: "
+    "create_app,Store.open (methods as Class.method).",
 )
 @click.option(
     "--expand",
@@ -446,16 +476,32 @@ def cli(  # noqa: PLR0917 - one parameter per Click option
             messages.info(
                 "reading from the terminal; finish with Ctrl+D (Ctrl+Z, Enter on Windows)"
             )
+        translator = _build_translator(translate, translate_from)
+        missing = set(_names(keep))
+        trailer = _answer_notes(brief=brief, lazy=lazy, dedent=dedent, patch=patch)
         pipeline = Pipeline(
             reader=StdinReader(),
             splitter=make_splitter(fmt, delimiter),
-            compressor=_build_compressor(mode, translate, translate_from, no_docs, dedent, keep),
+            compressor=_build_compressor(mode, translator, no_docs, dedent, missing),
             writer=StdoutWriter(),
             reporter=_build_reporter(stats, diff, encoding, parsed_price),
-            planner=_build_planner(query, budget, encoding, bool(stats or diff), seeds, depth),
-            trailer=_answer_notes(brief=brief, lazy=lazy, dedent=dedent, patch=patch),
+            planner=_build_planner(
+                query,
+                budget,
+                encoding,
+                bool(stats or diff),
+                seeds,
+                depth,
+                _budget_notes(trailer, translator),
+            ),
+            trailer=trailer,
+            closing=None if translator is None else translator.note,
         )
-        pipeline.run(level)
+        if pipeline.run(level) and missing:
+            messages.warn(
+                f"--keep: no Python function named {', '.join(sorted(missing))} in the input "
+                "(methods are Class.method; other languages are not supported)"
+            )
     except KeyboardInterrupt:
         raise click.exceptions.Exit(EXIT_INTERRUPTED) from None
     except Exception as exc:

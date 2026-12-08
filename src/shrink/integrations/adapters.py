@@ -7,10 +7,11 @@ blocks, ``system`` and tool definitions are never touched):
 * ``tool``: what a tool returned (command output, search results);
 * ``user``: what the user typed (only translated, with ``--translate``).
 
-Results of tools that read or edit files are left alone: the agent edits a
-file by quoting what it saw, and a shortened copy would make that fail. The
-same holds for shell commands that print files (``cat``, ``sed -n``), which is
-how some agents read them (:func:`reads_files`).
+Results of tools that read, search or edit files are left alone: the agent edits
+a file by quoting what it saw, and a shortened copy would make that fail. The
+same holds for shell commands that print file contents (``cat``, ``sed -n``,
+``grep``, ``git diff``), which is how some agents read them
+(:func:`reads_files`).
 
 Supported request bodies: Anthropic Messages (``/v1/messages``, also
 ``count_tokens``), OpenAI Responses (``/responses``) and Chat Completions
@@ -29,13 +30,26 @@ from typing import Any
 #: rewrite(text, kind, tool_name) -> new text (the same object when unchanged)
 Rewrite = Callable[[str, str, str | None], str]
 
-READ_LIKE = re.compile(r"read|view|open|cat\b|edit|write|notebook|str_replace|patch", re.I)
+READ_LIKE = re.compile(r"read|view|open|cat\b|grep|edit|write|notebook|str_replace|patch", re.I)
 #: Programs whose output is the content of a file.
 _READERS = frozenset(
     {"cat", "head", "tail", "nl", "less", "more", "bat", "type", "get-content", "gc", "apply_patch"}
+    | {"grep", "egrep", "fgrep", "rg", "findstr", "select-string", "sls", "jq", "yq"}
 )
+#: Words in front of a command that do not change what it prints.
+_WRAPPERS = frozenset(
+    {"do", "then", "else", "elif", "if", "while", "{", "!", "sudo", "doas", "time", "nohup"}
+    | {"env", "exec", "command", "nice", "stdbuf", "xargs", "timeout"}
+    | {"foreach-object", "foreach", "%"}
+)
+#: Commands after a pipe that run another command on every line.
+_PER_LINE = frozenset({"xargs", "foreach-object", "foreach", "%"})
+#: Programs that run a command somewhere else.
+_REMOTE = frozenset({"ssh", "docker", "podman", "kubectl"})
+_GIT_PRINTS = frozenset({"diff", "show", "cat-file", "grep", "blame"})
+_GIT_VALUE_FLAGS = frozenset({"-C", "-c", "--git-dir", "--work-tree"})
 _SHELLS = frozenset({"sh", "bash", "zsh", "dash", "cmd", "powershell", "pwsh"})
-_RUN_FLAGS = frozenset({"-c", "-lc", "-ic", "/c", "-command"})
+_RUN_FLAGS = re.compile(r"-[a-z]*c|/c|-command", re.I)
 _ASSIGNMENT = re.compile(r"\w+=")
 
 
@@ -88,26 +102,65 @@ def _commands(line: str) -> list[list[str]]:
             found.append([])
         elif not piped:
             found[-1].append(token)
+        elif token.lower() in _PER_LINE and not found[-1]:  # ``ls | xargs cat``
+            piped = False
+            found[-1].append(token)
     return found
 
 
 def _runs_reader(words: list[str]) -> bool:
-    while words and _ASSIGNMENT.match(words[0]):
+    wrapped = False
+    while words and (
+        _ASSIGNMENT.match(words[0])
+        or words[0].lower() in _WRAPPERS
+        or (wrapped and words[0].startswith("-"))  # ``sudo -u app``, ``xargs -0``
+    ):
+        wrapped = wrapped or words[0].lower() in _WRAPPERS
         words = words[1:]
+    if wrapped and len(words) > 1 and words[0] not in _READERS and words[1] in _READERS:
+        words = words[1:]  # the value of a wrapper's option: ``sudo -u app cat``
     if not words:
         return False
     program = words[0].replace("\\", "/").rsplit("/", 1)[-1].lower().removesuffix(".exe")
     arguments = words[1:]
     if program in _SHELLS:
         for i, word in enumerate(arguments[:-1]):
-            if word.lower() in _RUN_FLAGS:
+            if _RUN_FLAGS.fullmatch(word):
                 return reads_files(arguments[i + 1])
         return False
     if program == "sed":
-        return "-n" in arguments
-    if program == "awk":
-        return any("NR" in word for word in arguments)
-    return program in _READERS
+        return any(
+            word in ("--quiet", "--silent") or (word.startswith("-") and "n" in word[1:3])
+            for word in arguments
+        )
+    if program == "git":
+        return _git_prints(arguments)
+    awk_lines = program == "awk" and any("NR" in word for word in arguments)
+    remote = program in _REMOTE and not _READERS.isdisjoint(arguments)
+    found = program == "find" and _find_reads(arguments)
+    return awk_lines or remote or found or program in _READERS
+
+
+def _find_reads(arguments: list[str]) -> bool:
+    """``find . -exec cat {} +`` prints the files it finds."""
+    return any(
+        word in ("-exec", "-execdir") and _runs_reader(arguments[i + 1 :])
+        for i, word in enumerate(arguments)
+    )
+
+
+def _git_prints(arguments: list[str]) -> bool:
+    """``git diff``, ``git show`` and the like print the content of files."""
+    skip = False
+    for position, word in enumerate(arguments):
+        if skip:
+            skip = False
+        elif word in _GIT_VALUE_FLAGS:
+            skip = True
+        elif not word.startswith("-"):
+            patches = {"-p", "--patch", "-u"} & set(arguments[position + 1 :])
+            return word in _GIT_PRINTS or (word == "log" and bool(patches))
+    return False
 
 
 def api_of(path: str) -> str | None:

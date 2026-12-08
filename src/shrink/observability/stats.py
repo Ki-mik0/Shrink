@@ -1,6 +1,6 @@
 """Token counting and the ``--stats`` report on stderr.
 
-The exact counter (tiktoken) is optional: ``pip install shrink[tokens]``. Its
+The exact counter (tiktoken) is optional: ``pip install llm-shrink[tokens]``. Its
 vocabulary is fetched once, on request, with ``shrink --download tokenizer``
 and kept in shrink's cache directory; after that counting works offline. A
 normal run never touches the network: without the vocabulary, or without
@@ -99,7 +99,7 @@ def download_tokenizer(encoding: str = DEFAULT_ENCODING) -> Path:
     try:
         import tiktoken
     except ImportError as exc:
-        raise RuntimeError("tiktoken is not installed: pip install 'shrink[tokens]'") from exc
+        raise RuntimeError("tiktoken is not installed: pip install 'llm-shrink[tokens]'") from exc
     folder = tokenizer_dir()
     folder.mkdir(parents=True, exist_ok=True)
     with _tiktoken_cache():
@@ -113,7 +113,7 @@ def make_counter(encoding: str = DEFAULT_ENCODING) -> TokenCounter:
     try:
         return TiktokenCounter(encoding)
     except ImportError:
-        return ApproxCounter("for exact counts: pip install 'shrink[tokens]'")
+        return ApproxCounter("for exact counts: pip install 'llm-shrink[tokens]'")
     except TokenizerMissingError:
         option = "" if encoding == DEFAULT_ENCODING else f" --encoding {encoding}"
         return ApproxCounter(f"for exact counts, once: shrink --download tokenizer{option}")

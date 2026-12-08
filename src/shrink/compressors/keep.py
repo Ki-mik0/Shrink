@@ -9,21 +9,40 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from shrink.compressors.auto import choose_mode
 from shrink.compressors.base import Compressor, Step, Traceable
+from shrink.compressors.python_code import functions
 from shrink.document import Document
 
 
-class KeepCompressor:
-    """Another compressor, with ``names`` added to every document's ``keep``."""
+def _function_names(doc: Document) -> set[str]:
+    if choose_mode(doc) != "code":
+        return set()
+    try:
+        return {name for name, _ in functions(doc.text)}
+    except (SyntaxError, ValueError, RecursionError, MemoryError):
+        return set()
 
-    def __init__(self, inner: Compressor, names: frozenset[str]) -> None:
+
+class KeepCompressor:
+    """Another compressor, with ``names`` added to every document's ``keep``.
+
+    ``missing`` loses every name found in a Python document, so that what is left
+    after the run can be reported (a typo, a method without its class)."""
+
+    def __init__(
+        self, inner: Compressor, names: frozenset[str], missing: set[str] | None = None
+    ) -> None:
         self.inner = inner
         self.names = names
+        self.missing = set(names) if missing is None else missing
         self.name = inner.name
         self.summary = inner.summary
         self.help = inner.help
 
     def _marked(self, doc: Document) -> Document:
+        if self.missing:
+            self.missing -= _function_names(doc)
         return replace(doc, keep=doc.keep | self.names)
 
     def compress(self, doc: Document, level: int) -> Document:

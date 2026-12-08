@@ -15,7 +15,7 @@ from click.testing import CliRunner
 
 from shrink.cli import main
 from shrink.integrations import commands
-from shrink.integrations.adapters import api_of, reads_files, rewrite_request
+from shrink.integrations.adapters import READ_LIKE, api_of, reads_files, rewrite_request
 from shrink.integrations.gain import GainLog, gain_path, load, report, summary_json
 from shrink.integrations.proxy import ShrinkProxy
 from shrink.integrations.shrinker import RequestShrinker, Saving
@@ -198,20 +198,29 @@ def test_compression_failure_keeps_the_original(monkeypatch: pytest.MonkeyPatch)
     assert RequestShrinker().process("/v1/messages", body) == (body, None)
 
 
-def test_user_text_is_only_translated() -> None:
-    class Upper:
-        name = "upper"
-        summary = ""
-        help = ""
+class Shorten:
+    """A stand-in translator: every text becomes "HI"."""
 
-        def compress(self, doc, level):  # type: ignore[no-untyped-def]
-            return doc.with_text(doc.text.upper())
+    name = "shorten"
+    summary = ""
+    help = ""
 
-    body = request({"messages": [{"role": "user", "content": "hello   there"}]})
+    def compress(self, doc, level):  # type: ignore[no-untyped-def]
+        return doc.with_text("HI")
+
+
+def test_user_text_is_only_translated_and_marked() -> None:
+    body = request({"messages": [{"role": "user", "content": "hello   there " * 20}]})
     assert RequestShrinker().process("/v1/messages", body)[1] is None
-    out, saving = RequestShrinker(translate=Upper()).process("/v1/messages", body)
-    assert json.loads(out)["messages"][0]["content"] == "HELLO   THERE"
+    out, saving = RequestShrinker(translate=Shorten()).process("/v1/messages", body)
+    content = json.loads(out)["messages"][0]["content"]
+    assert content.startswith("HI\n[machine-translated into English")
     assert saving is not None
+
+
+def test_a_translation_dearer_than_its_note_is_not_sent() -> None:
+    body = request({"messages": [{"role": "user", "content": "hello there"}]})
+    assert RequestShrinker(translate=Shorten()).process("/v1/messages", body) == (body, None)
 
 
 def test_json_tool_output_is_minified() -> None:
@@ -616,3 +625,48 @@ def test_no_log_still_counts_the_session(
     assert main([*args, sys.executable, "-c", CHILD]) == 3
     assert "session: 1 request(s) shortened" in capfd.readouterr().err
     assert load() == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "for f in a b; do cat $f; done",
+        "if true; then cat a.py; fi",
+        "sed -ne 1,20p a.py",
+        "git show HEAD:a.py",
+        "git -C repo diff",
+        "git log -p -2",
+        "ls | xargs cat",
+        "ls | xargs -0 cat",
+        "sudo cat a.py",
+        "sudo -u app cat a.py",
+        "{ cat a.py; }",
+        "time cat a.py",
+        "grep -h charge *.py",
+        "rg charge src",
+    ],
+)
+def test_wrapped_and_indirect_readers_count_as_reading(command: str) -> None:
+    assert reads_files(command)
+
+
+@pytest.mark.parametrize(
+    "command",
+    ["pytest -q | grep FAIL", "git status", "git log --oneline", "sudo apt update", "sed s/a/b/ f"],
+)
+def test_other_commands_still_do_not(command: str) -> None:
+    assert not reads_files(command)
+
+
+def test_a_diff_is_never_compressed() -> None:
+    diff = (
+        "diff --git a/data.py b/data.py\n--- a/data.py\n+++ b/data.py\n@@ -1,3 +1,7 @@\n"
+        + " \n" * 3
+        + "+0, 0, 0,\n" * 4
+    )
+    body = request(bash_body(diff))
+    assert RequestShrinker().process("/v1/messages", body) == (body, None)
+
+
+def test_the_search_tool_is_left_alone() -> None:
+    assert READ_LIKE.search("Grep")

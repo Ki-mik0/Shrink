@@ -25,6 +25,7 @@ from shrink.document import Document
 HELP = """\
 JavaScript (.js .mjs .cjs .jsx), CSS and HTML. The result is lexed again and must
 keep the same code; a file that fails the check is passed through unchanged.
+JSX markup is not understood, so a file that contains it passes through unchanged.
 
   level 1  light     remove comments (license `/*! */`, `// @ts-...`, eslint and
                      bundler pragmas stay), trailing whitespace, extra blank lines;
@@ -45,7 +46,7 @@ WEB_EXTENSIONS = JS_EXTENSIONS + CSS_EXTENSIONS + HTML_EXTENSIONS
 
 _REGEX_AFTER_WORDS = frozenset({
     "return", "typeof", "instanceof", "in", "of", "new", "delete", "void", "throw",
-    "case", "do", "else", "yield", "await",
+    "case", "do", "else", "yield", "await", "default",
 })  # fmt: skip
 _JS_PRAGMA = re.compile(
     r"^(/\*!|//[#@]|///\s*<|/[/*]\s*(@ts-|eslint|prettier-ignore|istanbul|c8 |jshint|global |"
@@ -61,6 +62,11 @@ _SCRIPT_TYPES = ("", "module", "text/javascript", "application/javascript")
 
 class LexError(ValueError):
     pass
+
+
+class JsxError(LexError):
+    """JSX markup: the text inside a tag is not JavaScript ("//" there is part of
+    a URL, not a comment), so the lexer must not guess."""
 
 
 @dataclass(frozen=True)
@@ -122,6 +128,8 @@ def _word_char(ch: str) -> bool:
 
 def _comment_or_literal(src: str, i: int, toks: list[Tok]) -> tuple[Tok, int] | None:
     c = src[i]
+    if c == "<" and _starts_jsx(src, i, toks):
+        raise JsxError("JSX is not supported")
     if src.startswith("//", i):
         j = _line_end(src, i)
         return Tok("line_comment", src[i:j]), j
@@ -227,16 +235,40 @@ def _significant(toks: list[Tok]) -> Tok | None:
     return None
 
 
+def _is_property(toks: list[Tok], word: Tok) -> bool:
+    """Whether ``word``, the last significant token, follows a single "."."""
+    seen: list[str] = []
+    for tok in reversed(toks):
+        if tok.kind in ("ws", "nl", "line_comment", "block_comment", "removed"):
+            continue
+        seen.append(tok.text)
+        if len(seen) == 3:
+            break
+    return seen[1:2] == ["."] and seen[2:3] != ["."]  # not a spread ``...``
+
+
 def _regex_allowed(toks: list[Tok]) -> bool:
     """Is a '/' here the start of a regular expression rather than a division?"""
     last = _significant(toks)
     if last is None:
         return True
     if last.kind == "word":
-        return last.text in _REGEX_AFTER_WORDS
+        # ``page.of / 2``: a property that happens to be spelled like a keyword
+        return last.text in _REGEX_AFTER_WORDS and not _is_property(toks, last)
     if last.kind in ("string", "template", "regex"):
         return False
     return last.text not in ")]}"
+
+
+def _starts_jsx(src: str, i: int, toks: list[Tok]) -> bool:
+    """A "<" where a value is expected is never plain JavaScript."""
+    following = src[i + 1 : i + 2]
+    if not (following == ">" or (following.isalpha() and following.isascii())):
+        return False
+    last = _significant(toks)
+    if last is not None and last.text in ("<", "+", "-"):  # ``1<<n``, ``i++<n``
+        return False
+    return _regex_allowed(toks)
 
 
 # ------------------------------------------------------------------ JavaScript transforms

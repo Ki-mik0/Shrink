@@ -74,7 +74,9 @@ def _upstream(api: Api, explicit: str | None) -> str:
     show_default=True,
     help="Compression level for tool output (1 keeps it closest to the original).",
 )
-@click.option("--translate", is_flag=True, help="Translate what you type to English.")
+@click.option(
+    "--translate", is_flag=True, help="Experimental: machine-translate what you type to English."
+)
 @click.option("--translate-from", metavar="LANGS", help="Only these languages, e.g. uk,ru.")
 @click.option(
     "--api",
