@@ -29,7 +29,7 @@ import uuid
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
-from typing import TextIO
+from typing import BinaryIO, TextIO
 
 import click
 
@@ -380,6 +380,14 @@ def apply_answer(
     return reports, errors
 
 
+def decode_text(data: bytes) -> str:
+    """The text of a file as the model's answer or context: UTF-8 (a byte order mark
+    is dropped) or the UTF-16 that Windows PowerShell 5.1 writes for ``>``."""
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return data.decode("utf-16")
+    return data.decode("utf-8-sig")
+
+
 def _unguarded(section: Section, errors: list[str]) -> None:
     """A file that exists but is not in ``--context``: invented code in it cannot be
     told apart from a change. A patch only replaces what it names, so it warns."""
@@ -394,7 +402,7 @@ def _unguarded(section: Section, errors: list[str]) -> None:
 
 
 @click.command(context_settings={"help_option_names": ["-h", "--help"]})
-@click.argument("answer", type=click.File("r", encoding="utf-8-sig"), default="-")
+@click.argument("answer", type=click.File("rb"), default="-")
 @click.option(
     "--root",
     type=click.Path(file_okay=False, path_type=Path),
@@ -404,7 +412,7 @@ def _unguarded(section: Section, errors: list[str]) -> None:
 )
 @click.option(
     "--context",
-    type=click.File("r", encoding="utf-8-sig"),
+    type=click.File("rb"),
     help="The text the model was given (shrink's output). Functions it only saw as "
     "stubs keep the file's own code, and nothing is removed from existing files.",
 )
@@ -416,9 +424,9 @@ def _unguarded(section: Section, errors: list[str]) -> None:
     help="Write the files that could be merged even if others could not.",
 )
 def command(  # noqa: PLR0917 - one parameter per Click option
-    answer: TextIO,
+    answer: BinaryIO,
     root: Path,
-    context: TextIO | None,
+    context: BinaryIO | None,
     dry_run: bool,
     diff: bool,
     keep_going: bool,
@@ -431,13 +439,13 @@ def command(  # noqa: PLR0917 - one parameter per Click option
     under --root. Patches are merged into Python, JavaScript, HTML and CSS only.
     If any file cannot be merged, nothing is written.
     """
-    text = answer.read()
+    text = decode_text(answer.read())
     reports, errors = apply_answer(
         text,
         root,
         dry_run=dry_run,
         diff=sys.stdout if diff else None,
-        context=None if context is None else context.read(),
+        context=None if context is None else decode_text(context.read()),
         keep_going=keep_going,
     )
     reverted = [f"{r.path}:{name}" for r in reports for name in r.reverted]

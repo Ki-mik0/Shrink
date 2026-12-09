@@ -167,3 +167,23 @@ def test_a_byte_order_mark_does_not_switch_the_guard_off(tmp_path: Path, context
     assert not errors
     assert reports[0].reverted == ["f"]
     assert (tmp_path / "db.py").read_text(encoding="utf-8") == CODE
+
+
+@pytest.mark.parametrize("encoding", ["utf-16", "utf-8-sig", "utf-8"])
+def test_answer_and_context_files_may_be_utf16(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, encoding: str
+) -> None:
+    """Windows PowerShell 5.1 writes `>` redirections as UTF-16 with a byte order mark."""
+    from shrink import cli as cli_module
+
+    (tmp_path / "a.py").write_text("x = 1\n", encoding="utf-8")
+    context = "a.py\n---\nx = 1\n---\n"
+    answer = section("a.py", "x = 2  # \u043f\u0440\u0438\u0432\u0456\u0442\n")
+    (tmp_path / "answer.md").write_bytes(answer.encode(encoding))
+    (tmp_path / "context.txt").write_bytes(context.encode(encoding))
+    args = ["apply", "answer.md", "--context", "context.txt", "--root", str(tmp_path)]
+    monkeypatch.chdir(tmp_path)
+    assert cli_module.main(args) == 0
+    assert (tmp_path / "a.py").read_text(
+        encoding="utf-8"
+    ) == "x = 2  # \u043f\u0440\u0438\u0432\u0456\u0442\n"

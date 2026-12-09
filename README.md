@@ -73,6 +73,19 @@ shrink --mode-help text                  # що саме робить режим
 | `--debug` | трейсбек при внутрішній помилці |
 | `-V, --version`, `-h, --help` | версія, довідка |
 
+### Windows PowerShell 5.1
+
+У `powershell.exe`, що йде з Windows, текст у пайп іде як ASCII, а `>` пише UTF-16. Без налаштування `"Привіт" | shrink` дає `??????`: shrink отримує вже зіпсовані байти й не може про це попередити. Оператор `<` у PowerShell зарезервований, тож `shrink < файл` не працює. Налаштування на початку сесії й приклад з розділу про `shrink apply`:
+
+```powershell
+$OutputEncoding = [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+files-to-prompt src | shrink -l 3 --keep create_app --brief --dedent --patch | Out-File -Encoding utf8 context.txt
+Get-Content -Raw -Encoding utf8 context.txt | llm "додай акаунти й todo-списки" | Out-File -Encoding utf8 answer.md
+shrink apply answer.md --context context.txt --dry-run --diff
+```
+
+`shrink apply` читає UTF-8 (з BOM чи без) і UTF-16, тож файли від `>` теж підходять. Перевірено лише на PowerShell 5.1; у Git Bash, cmd і PowerShell 7 проблем із кодуванням бути не повинно, але тут вони не перевірялися.
+
 ### Режим `code` (Python)
 
 | Рівень | Що прибирає |
@@ -187,7 +200,7 @@ shrink gain                         # скільки зекономлено за
 
 `shrink gain` читає журнал (лише числа, без тексту й заголовків) у `%LOCALAPPDATA%\shrink\state` (або `~/.local/state/shrink`; `SHRINK_STATE_DIR` змінює місце): запити, токени до/після, економія за днями й агентами, `--json`, `--reset`. Розмова пересилається щоходу повністю, тож економія рахується на кожен запит, а кешовані токени провайдер рахує дешевше.
 
-Перевірено з Claude Code (вхід через підписку Pro): `/status` показує `Anthropic base URL: http://127.0.0.1:<port>`. Із будь-яким нестандартним `ANTHROPIC_BASE_URL` Claude Code сам не завантажує керовані налаштування (`Managed settings`) і політику організації — це його поведінка, а не shrink; для особистого акаунта там зазвичай нічого немає.
+З Claude Code (вхід через підписку Pro) перевірено лише маршрутизацію: `/status` показує `Anthropic base URL: http://127.0.0.1:<port>`. Стиснення `tool_result` у справжній сесії агента ще не виміряно (його покрито тестами на мок-сервері); перевірити можна так: запустити `shrink wrap claude`, попросити агента виконати команду з довгим виводом (наприклад, `pytest -q`) і подивитися `shrink gain`. Із будь-яким нестандартним `ANTHROPIC_BASE_URL` Claude Code сам не завантажує керовані налаштування (`Managed settings`) і політику організації — це його поведінка, а не shrink; для особистого акаунта там зазвичай нічого немає.
 
 Обмеження: частина версій Codex CLI ігнорує `OPENAI_BASE_URL` — тоді додайте провайдера з `base_url = "http://127.0.0.1:<port>/v1"` у `~/.codex/config.toml` і запустіть `shrink wrap --port <port>`. Gemini CLI поки не підтримується (його змінна для базового URL недокументована й ігнорується при вході через Google). На Windows проксі займає порт ексклюзивно, щоб інша програма не могла слухати той самий порт.
 
