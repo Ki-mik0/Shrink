@@ -52,6 +52,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -98,10 +99,16 @@ VARIANTS = [
     "L3+dedent+brief+lazy",
     "L3+keep+dedent+brief+patch",
     "L3+query-expand+dedent+brief+patch",
+    # control: the full repository with the same instructions, no shrink
+    "original+dedent+brief+patch",
 ]
 #: Variants whose answers a user would write with ``shrink apply``.
 APPLIED = ("+lazy", "+dedent", "+patch")
 _FENCE = re.compile(r"^```[^\n]*\n(.*?)^```", re.M | re.S)
+
+TASKS = ("taskboard", "pricewatch")
+TASK_NAME = "taskboard"
+TASK_TITLE = "accounts and todo lists, backend to frontend, in a FastAPI + JS starter project"
 
 SYSTEM = (
     "You are a senior full-stack engineer working in an existing repository. "
@@ -133,6 +140,50 @@ CHECKS: list[tuple[str, Any]] = [
     ("todos page", lambda f: _find(f, "frontend/todos.html") and _find(f, "frontend/js/todos.js")),
     ("frontend uses apiFetch", lambda f: "apifetch" in _get(f, "todos.js")),  # _get lowercases
 ]
+
+
+PRICEWATCH_CHECKS: list[tuple[str, Any]] = [
+    ("beta store", lambda f: _find(f, "backend/app/stores/beta.py")),
+    ("gamma store", lambda f: _find(f, "backend/app/stores/gamma.py")),
+    (
+        "stores registered",
+        lambda f: (
+            "beta" in _get(f, "stores/__init__.py") and "gamma" in _get(f, "stores/__init__.py")
+        ),
+    ),
+    ("matching module", lambda f: _find(f, "backend/app/matching.py")),
+    ("compare router file", lambda f: _find(f, "backend/app/routers/compare.py")),
+    ("router registered", lambda f: "compare.router" in _get(f, "main.py")),
+    (
+        "price history migration",
+        lambda f: re.search(r"create\s+table\s+price_history", _all(f), re.I),
+    ),
+    ("history endpoint", lambda f: "/history" in _get(f, "compare.py")),
+    (
+        "compare page",
+        lambda f: _find(f, "frontend/compare.html") and _find(f, "frontend/js/compare.js"),
+    ),
+    ("frontend uses apiFetch", lambda f: "apifetch" in _get(f, "compare.js")),
+]
+
+
+def select_task(name: str) -> None:
+    """Point the module at one task: its starter project, task text, checks and results."""
+    global STARTER, TASK, RESULTS, CHECKS, functional, TASK_NAME, TASK_TITLE  # noqa: PLW0603
+    if name == "taskboard":
+        return
+    folder = HERE / "generation" / name
+    STARTER, TASK, RESULTS = folder / "starter", folder / "task.md", HERE / "results" / name
+    CHECKS = PRICEWATCH_CHECKS
+    TASK_NAME = name
+    TASK_TITLE = (
+        "compare the price of a product across stores, backend to frontend, "
+        "in a FastAPI + JS starter project"
+    )
+    spec = importlib.util.spec_from_file_location(f"functional_{name}", folder / "functional.py")
+    assert spec is not None and spec.loader is not None
+    functional = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(functional)
 
 
 def _find(files: dict[str, str], path: str) -> bool:
@@ -174,12 +225,14 @@ def task_text() -> str:
 def build_context(variant: str) -> str:
     """The repository as files-to-prompt text, compressed like the quality eval;
     ``+brief`` adds the note ``shrink --brief`` writes after its output."""
-    corpus = rq.Corpus("taskboard", starter_files(), [{"q": task_text()}])
+    corpus = rq.Corpus(TASK_NAME, starter_files(), [{"q": task_text()}])
     # The edits, lazy and patch notes go after the task.
     for suffix in ("+edits", "+lazy", "+patch"):
         variant = variant.removesuffix(suffix)
     note = BRIEF_NOTE if variant.endswith("+brief") else ""
     base, *features = variant.removesuffix("+brief").split("+")
+    if base == "original" and features:
+        return rq.build_context(corpus, "original") + note
     if features and features != ["query"]:
         return context_with(int(base[1]), features) + note
     return rq.build_context(corpus, variant.removesuffix("+brief")) + note
@@ -583,8 +636,7 @@ def report(model: str) -> None:
     lines = [
         "# Generation eval",
         "",
-        f"Model `{model}` via OpenRouter, {python_version()}. Task: accounts and todo lists, "
-        "backend to frontend, in a FastAPI + JS starter project.",
+        f"Model `{model}` via OpenRouter, {python_version()}. Task: {TASK_TITLE}.",
         f"Reasoning effort: {', '.join(efforts) or DEFAULT_REASONING}. "
         f"Input tokens: whole prompt, {counter.name}{' (estimate)' if counter.approximate else ''}."
         " Output tokens: as counted by the provider (mean over runs).",
@@ -630,6 +682,7 @@ def report(model: str) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--model", default=rq.DEFAULT_MODEL)
+    parser.add_argument("--task", choices=TASKS, default="taskboard", help="which task to run")
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--dry-run", action="store_true", help="no network: show prompt sizes")
     parser.add_argument("--report", action="store_true", help="only rebuild the table")
@@ -646,6 +699,7 @@ def main() -> None:
         help="only these variants, comma-separated, e.g. original,L3,L3+brief",
     )
     args = parser.parse_args()
+    select_task(args.task)
     try:
         if args.redo:
             archive(args.model, args.redo)

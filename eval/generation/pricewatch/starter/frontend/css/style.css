@@ -1,0 +1,11 @@
+body { font: 16px/1.4 system-ui, sans-serif; margin: 0; color: #222; }
+header { display: flex; gap: 1rem; padding: .75rem 1rem; background: #1f3a5f; color: #fff; }
+header a { color: #fff; margin-right: .75rem; }
+main { max-width: 52rem; margin: 1rem auto; padding: 0 1rem; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: .35rem .5rem; border-bottom: 1px solid #ddd; }
+.cheapest { background: #e6f6e6; font-weight: 600; }
+.out { color: #888; text-decoration: line-through; }
+#message { position: fixed; bottom: 1rem; left: 1rem; padding: .5rem .75rem; }
+#message.error { background: #fde8e8; }
+#message.info { background: #e8f0fd; }
