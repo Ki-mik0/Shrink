@@ -150,6 +150,11 @@ def test_summary_that_cannot_be_triple_quoted_uses_repr() -> None:
             "A sentence that wraps onto the next line.",
         ),
         ("No full stop here\nand more", "No full stop here"),
+        (
+            "Parse a price. Expects ',' for thousands. Used by stores.\n\nMore.",
+            "Parse a price. Expects ',' for thousands.",
+        ),
+        ("Parse a price. Used by stores. Never call it twice.", "Parse a price."),
         ("x" * 250 + ".\nrest", "x" * 250 + "."),
     ],
 )

@@ -54,6 +54,13 @@ _CODING = re.compile(r"^[ \t\f]*#.*?coding[:=][ \t]*[-\w.]+")
 _LONE_CR = re.compile(r"\r(?!\n)")
 _SENTENCE_END = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\bcf)[.!?](?=\s|$)")  # not after e.g.
 MAX_SUMMARY_CHARS = 200
+# A later sentence of the first paragraph that states a limit of the function: dropping it
+# lets a caller use the function where it does not work (found by the pricewatch eval, where
+# "Expects ',' for thousands" was cut and a model fed it European prices).
+_CONTRACT = re.compile(
+    r"(?:expects?|requires?|must|never|always|only|raises?|do not|don't|not|returns? none)\b",
+    re.IGNORECASE,
+)
 _FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
 _STRING_START = {
     getattr(tokenize, name)
@@ -299,9 +306,18 @@ def docstring_summary(content: str) -> str:
     first_line = content.split("\n", 1)[0].strip()
     paragraph = " ".join(line.strip() for line in content.split("\n\n", 1)[0].split("\n"))
     match = _SENTENCE_END.search(paragraph)
-    if match is not None and match.end() <= MAX_SUMMARY_CHARS:
-        return paragraph[: match.end()]
-    return first_line
+    if match is None or match.end() > MAX_SUMMARY_CHARS:
+        return first_line
+    summary = paragraph[: match.end()]
+    rest = paragraph[match.end() :].strip()
+    while rest:  # also keep the sentences that state a limit, while they fit
+        end = _SENTENCE_END.search(rest)
+        sentence = rest[: end.end()] if end else rest
+        if not _CONTRACT.match(sentence) or len(summary) + 1 + len(sentence) > MAX_SUMMARY_CHARS:
+            break
+        summary += " " + sentence
+        rest = rest[len(sentence) :].strip()
+    return summary
 
 
 def _one_line_docstring(summary: str) -> str:
