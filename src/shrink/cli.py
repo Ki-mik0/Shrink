@@ -150,6 +150,25 @@ def _names(spec: str | None) -> frozenset[str]:
     return frozenset(name.strip() for name in (spec or "").split(",") if name.strip())
 
 
+_IDENTIFIER = re.compile(r"[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*")
+
+
+def task_names(task: str | None) -> frozenset[str]:
+    """``--task``: every identifier the text mentions, ``Class.method`` and its parts.
+
+    A model reusing a helper it only sees as a signature guesses what the helper
+    accepts; one the task names is worth its body (found on the pricewatch eval,
+    where ``parse_price`` was fed prices in a format it does not read).
+    """
+    found: set[str] = set()
+    for match in _IDENTIFIER.findall(task or ""):
+        found.add(match)
+        parts = match.split(".")
+        found.update(parts)
+        found.update(".".join(parts[i : i + 2]) for i in range(len(parts) - 1))
+    return frozenset(found)
+
+
 def _expand_depth(expand: int | None, query: str | None, keep: str | None) -> int:
     """``--expand`` defaults to one call when there is something to start from."""
     if query or keep:
@@ -232,13 +251,16 @@ def _build_compressor(
     no_docs: bool = False,
     dedent: bool = False,
     keep: set[str] | None = None,
+    *,
+    named: frozenset[str] = frozenset(),
 ) -> Compressor:
-    """``keep``: the --keep names; those found in the input are removed from it."""
+    """``keep``: the --keep names; those found in the input are removed from it.
+    ``named``: the --task names, kept as well but never reported as missing."""
     compressor = default_registry.create_chain(mode)
-    if keep:
+    if keep or named:
         from shrink.compressors.keep import KeepCompressor
 
-        compressor = KeepCompressor(compressor, frozenset(keep), keep)
+        compressor = KeepCompressor(compressor, frozenset(keep or ()) | named, keep)
     if not (translator or no_docs or dedent):
         return compressor
     from shrink.compressors.chain import ChainCompressor
@@ -372,6 +394,12 @@ def _build_compressor(
     "create_app,Store.open (methods as Class.method).",
 )
 @click.option(
+    "--task",
+    metavar="TEXT",
+    help="The task you will give the model: Python functions it names stay whole at "
+    "level 3, so the model sees how the helpers it should reuse behave.",
+)
+@click.option(
     "--expand",
     type=click.IntRange(min=0),
     metavar="N",
@@ -439,6 +467,7 @@ def cli(  # noqa: PLR0917 - one parameter per Click option
     no_docs: bool,
     brief: bool,
     keep: str | None,
+    task: str | None,
     expand: int | None,
     patch: bool,
     lazy: bool,
@@ -481,10 +510,15 @@ def cli(  # noqa: PLR0917 - one parameter per Click option
         translator = _build_translator(translate, translate_from)
         missing = set(_names(keep))
         trailer = _answer_notes(brief=brief, lazy=lazy, dedent=dedent, patch=patch)
+        from shrink.compressors.keep import SkeletonWatch
+
+        watch = SkeletonWatch(
+            _build_compressor(mode, translator, no_docs, dedent, missing, named=task_names(task))
+        )
         pipeline = Pipeline(
             reader=StdinReader(),
             splitter=make_splitter(fmt, delimiter),
-            compressor=_build_compressor(mode, translator, no_docs, dedent, missing),
+            compressor=watch,
             writer=StdoutWriter(),
             reporter=_build_reporter(stats, diff, encoding, parsed_price),
             planner=_build_planner(
@@ -499,7 +533,14 @@ def cli(  # noqa: PLR0917 - one parameter per Click option
             trailer=trailer,
             closing=None if translator is None else translator.note,
         )
-        if pipeline.run(level) and missing:
+        written = pipeline.run(level)
+        if written and watch.hidden and not (patch or lazy):
+            messages.info(
+                "level 3 showed Python functions as signatures; if the model will change "
+                "code, add --patch (and --task) and merge its answer with 'shrink apply "
+                "--context', or it may rewrite the hidden bodies from guesses"
+            )
+        if written and missing:
             messages.warn(
                 f"--keep: no Python function named {', '.join(sorted(missing))} in the input "
                 "(methods are Class.method; other languages are not supported)"

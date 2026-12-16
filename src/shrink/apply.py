@@ -332,9 +332,11 @@ def apply_answer(
     diff: TextIO | None = None,
     context: str | None = None,
     keep_going: bool = False,
+    check: Callable[[list[tuple[Path, bytes]]], bool] | None = None,
 ) -> tuple[list[Report], list[str]]:
     """Restore and write every file of an answer; returns the reports and the errors.
-    With an error nothing is written, unless ``keep_going``."""
+    With an error nothing is written, unless ``keep_going``. ``check`` gets the
+    merged files before they are written; if it returns False nothing is written."""
     found, errors = parse_sections(text)
     shown = None if context is None else context_files(context)
     sections = []
@@ -375,9 +377,22 @@ def apply_answer(
             target = safe_target(root, path)
             assert target is not None  # checked above
             changes.append((target, originals[path].encode(result.text)))
-    if changes and not dry_run:
+    if _passes(check, changes, errors, keep_going) and changes and not dry_run:
         _commit(changes, errors, keep_going)
     return reports, errors
+
+
+def _passes(
+    check: Callable[[list[tuple[Path, bytes]]], bool] | None,
+    changes: list[tuple[Path, bytes]],
+    errors: list[str],
+    keep_going: bool,
+) -> bool:
+    """``--check``: run only when something would be written."""
+    if check is None or not changes or (errors and not keep_going) or check(changes):
+        return True
+    errors.append("--check: the tests failed with this answer; nothing written")
+    return False
 
 
 def decode_text(data: bytes) -> str:
@@ -423,6 +438,13 @@ def _unguarded(section: Section, errors: list[str]) -> None:
     is_flag=True,
     help="Write the files that could be merged even if others could not.",
 )
+@click.option(
+    "--check",
+    "check_command",
+    metavar="CMD",
+    help="Run CMD (your tests) in --root with the merged files in place first; if it "
+    "fails, put everything back, write nothing and print a fix request for the model.",
+)
 def command(  # noqa: PLR0917 - one parameter per Click option
     answer: BinaryIO,
     root: Path,
@@ -430,6 +452,7 @@ def command(  # noqa: PLR0917 - one parameter per Click option
     dry_run: bool,
     diff: bool,
     keep_going: bool,
+    check_command: str | None,
 ) -> int:
     """Write the files of a model's answer, filling in what it left out.
 
@@ -440,6 +463,20 @@ def command(  # noqa: PLR0917 - one parameter per Click option
     If any file cannot be merged, nothing is written.
     """
     text = decode_text(answer.read())
+    failure: list[str] = []
+
+    def check(changes: list[tuple[Path, bytes]]) -> bool:
+        from shrink.check import run_with_changes
+
+        assert check_command is not None
+        messages.info(f"--check: running {check_command!r} with the merged files ...")
+        result = run_with_changes(root, changes, check_command)
+        if not result.passed:
+            failure.append(result.output)
+        else:
+            messages.info("--check: passed")
+        return result.passed
+
     reports, errors = apply_answer(
         text,
         root,
@@ -447,7 +484,13 @@ def command(  # noqa: PLR0917 - one parameter per Click option
         diff=sys.stdout if diff else None,
         context=None if context is None else decode_text(context.read()),
         keep_going=keep_going,
+        check=None if check_command is None else check,
     )
+    if failure:
+        from shrink.check import fix_request
+
+        assert check_command is not None
+        sys.stdout.write(fix_request(check_command, failure[0]))
     reverted = [f"{r.path}:{name}" for r in reports for name in r.reverted]
     if reverted:
         messages.warn(

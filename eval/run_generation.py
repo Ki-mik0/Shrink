@@ -72,6 +72,7 @@ from corpus import python_version
 
 from shrink.apply import answer_sections, context_files, merge_sections
 from shrink.brief import BRIEF_NOTE, DEDENT_NOTE, EDITS_NOTE, LAZY_NOTE, PATCH_NOTE
+from shrink.cli import task_names
 from shrink.compressors.auto import AutoCompressor
 from shrink.compressors.chain import ChainCompressor
 from shrink.compressors.dedent import DedentCompressor
@@ -101,6 +102,8 @@ VARIANTS = [
     "L3+query-expand+dedent+brief+patch",
     # control: the full repository with the same instructions, no shrink
     "original+dedent+brief+patch",
+    # shrink --task "<task>": the functions the task names keep their bodies too
+    "L3+task+dedent+brief+patch",
 ]
 #: Variants whose answers a user would write with ``shrink apply``.
 APPLIED = ("+lazy", "+dedent", "+patch")
@@ -255,6 +258,8 @@ def context_with(level: int, features: list[str]) -> str:
     compressor: Any = ChainCompressor(steps)
     if "keep" in features:
         compressor = KeepCompressor(compressor, named_in_task())
+    if "task" in features:  # shrink --task "<task text>" --keep create_app
+        compressor = KeepCompressor(compressor, named_in_task() | task_names(task_text()))
     docs = [Document(text, path=label) for label, text in starter_files()]
     if "query-expand" in features:
         plans = Planner(query=task_text(), expand=1).plan(docs, level, compressor.compress)
@@ -614,6 +619,141 @@ def summarise(variant: str, records: list[dict[str, Any]], input_tokens: int) ->
     return Row(cells, input_tokens + output, missing, broken)
 
 
+# ------------------------------------------------------------------ repair round
+# shrink apply --check: an answer that fails the behaviour tests goes back to the
+# model once, with the failures, as a user would send the fix request it prints.
+
+
+def repair_path(model: str, variant: str, run: int) -> Path:
+    return raw_path(model, variant, run).parent / "repairs" / raw_path(model, variant, run).name
+
+
+def failures_text(result: dict[str, str | None]) -> str:
+    return "\n".join(f"FAILED {name}: {why}" for name, why in result.items() if why)
+
+
+def repair_prompt(variant: str, content: str, result: dict[str, str | None]) -> str:
+    from shrink.check import fix_request
+
+    return f"{prompt_for(variant)}\n\n## Your previous answer\n\n{content}\n\n" + fix_request(
+        "the project's behaviour tests", failures_text(result)
+    )
+
+
+def repaired_files(variant: str, first: Answer, content: str) -> dict[str, str]:
+    """The first answer's files with the repair answer merged over them, the way
+    ``shrink apply --context`` would merge it into a repository holding the first."""
+    starter = dict(starter_files())
+    sections = [s for s in answer_sections(content) if safe_path(s.path)]
+    if any(feature in variant for feature in APPLIED):
+        shown = {**context_files(build_context(variant)), **first.files}
+    else:
+        shown = None
+    merged, errors = merge_sections(sections, lambda p: first.files.get(p, starter.get(p)), shown)
+    files = dict(first.files)
+    files.update({path: r.text for path, r in merged.items() if path not in errors})
+    return files
+
+
+def repair(model: str, variants: list[str], runs: int, reasoning: str) -> None:
+    key = os.environ.get("OPENROUTER_API_KEY", "")
+    if not key:
+        sys.exit("set OPENROUTER_API_KEY first")
+    calls = 0
+    for variant in variants:
+        for number in range(1, runs + 1):
+            first_path, path = raw_path(model, variant, number), repair_path(model, variant, number)
+            if not first_path.is_file() or path.is_file():
+                continue
+            record = json.loads(first_path.read_text(encoding="utf-8"))
+            if not is_current(first_path, prompt_for(variant), reasoning):
+                print(f"{variant} run {number}: the saved answer is stale; run the eval first")
+                continue
+            first = answer_of(variant, record["content"])
+            result = works(first.files)
+            if result is None or not any(result.values()):
+                continue  # passes already (or cannot be checked): nothing to repair
+            prompt = repair_prompt(variant, record["content"], result)
+            if calls:
+                time.sleep(rq.PAUSE)
+            started = time.perf_counter()
+            print(f"{variant:<9} run {number}: asking for a fix...", flush=True)
+            try:
+                reply = rq.ask(model, prompt, key, system=SYSTEM, max_tokens=MAX_TOKENS,
+                               on_chunk=Progress(started), reasoning=reasoning)  # fmt: skip
+            except (rq.DailyLimitError, rq.TemporaryLimitError) as exc:
+                print(f"stopped: {str(exc)[:160]}; run again later")
+                return
+            calls += 1
+            choice = reply["choices"][0]
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(
+                json.dumps(
+                    {
+                        "variant": f"{variant}+repair",
+                        "run": number,
+                        "prompt_sha256": prompt_hash(prompt),
+                        "first_sha256": record["prompt_sha256"],
+                        "seconds": round(time.perf_counter() - started, 1),
+                        "finish_reason": choice.get("finish_reason", ""),
+                        "usage": reply.get("usage", {}),
+                        "input_tokens": make_counter().count(prompt),
+                        "content": choice["message"].get("content") or "",
+                    },
+                    ensure_ascii=False,
+                    indent=1,
+                ),
+                encoding="utf-8",
+                newline="\n",
+            )
+            print(f"\r{variant:<9} run {number}: fix saved" + " " * 30)
+
+
+def repair_lines(model: str, inputs: dict[str, int], base_total: float) -> list[str]:
+    """One row per variant: Works and total tokens after at most one repair round."""
+    counter = make_counter()
+    rows = []
+    for variant in VARIANTS:
+        firsts = [raw_path(model, variant, n) for n in range(1, 10)]
+        firsts = [p for p in firsts if p.is_file()]
+        if not firsts or not any(repair_path(model, variant, n).is_file() for n in range(1, 10)):
+            continue
+        shares, totals = [], []
+        for first_path in firsts:
+            record = json.loads(first_path.read_text(encoding="utf-8"))
+            first = answer_of(variant, record["content"])
+            out = float(
+                record["usage"].get("completion_tokens") or counter.count(record["content"])
+            )
+            total = inputs[variant] + out
+            files = first.files
+            fix_path = repair_path(model, variant, record["run"])
+            if fix_path.is_file():
+                fix = json.loads(fix_path.read_text(encoding="utf-8"))
+                files = repaired_files(variant, first, fix["content"])
+                fix_out = fix["usage"].get("completion_tokens") or counter.count(fix["content"])
+                total += fix["input_tokens"] + float(fix_out)
+            result = works(files) or {}
+            shares.append(sum(v is None for v in result.values()) / max(len(result), 1))
+            totals.append(total)
+        avg = mean(totals)
+        saved = f"{(avg - base_total) / base_total * 100:+.1f}%" if base_total else ""
+        rows.append(f"| {variant} | {avg:.0f} | {saved} | {mean(shares) * 100:.0f}% |")
+    if not rows:
+        return []
+    return [
+        "",
+        "## After one repair round (shrink apply --check)",
+        "",
+        "An answer that fails the behaviour tests goes back to the model once with the "
+        "failures; its fix is merged over the first answer. Total counts both requests.",
+        "",
+        "| Context | Total | Total saved | Works |",
+        "| --- | ---: | ---: | ---: |",
+        *rows,
+    ]
+
+
 def load_records(model: str, prompts: dict[str, str]) -> dict[str, list[dict[str, Any]]]:
     rows: dict[str, list[dict[str, Any]]] = {v: [] for v in VARIANTS}
     for path in sorted(raw_path(model, "x", 0).parent.glob("*.json")):
@@ -666,6 +806,7 @@ def report(model: str) -> None:
             "(stale): the answer was given for an older prompt (shrink has changed since); "
             "run the eval again to replace it.",
         ]
+    lines += repair_lines(model, inputs, base_total)
     if missing:
         lines += ["", "## Missing parts", ""] + [f"- {item}" for item in missing]
     if broken:
@@ -686,6 +827,11 @@ def main() -> None:
     parser.add_argument("--runs", type=int, default=1)
     parser.add_argument("--dry-run", action="store_true", help="no network: show prompt sizes")
     parser.add_argument("--report", action="store_true", help="only rebuild the table")
+    parser.add_argument(
+        "--repair",
+        action="store_true",
+        help="send each saved answer that fails the behaviour tests back once (--check)",
+    )
     parser.add_argument("--redo", choices=VARIANTS, help="ask again for one context variant")
     parser.add_argument(
         "--reasoning",
@@ -703,7 +849,10 @@ def main() -> None:
     try:
         if args.redo:
             archive(args.model, args.redo)
-        if args.report:
+        if args.repair:
+            repair(args.model, args.variants or VARIANTS, args.runs, args.reasoning)
+            report(args.model)
+        elif args.report:
             report(args.model)
         else:
             unknown = sorted(set(args.variants or []) - set(VARIANTS))
