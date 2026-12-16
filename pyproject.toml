@@ -45,6 +45,10 @@ path = "src/shrink/__init__.py"
 [tool.hatch.build.targets.wheel]
 packages = ["src/shrink"]
 
+[tool.hatch.build.targets.sdist]
+# Tests and the library are enough to rebuild; raw eval answers (1.5 MB) stay in git.
+include = ["src", "tests", "docs/assets", "README.md", "LICENSE", "pyproject.toml"]
+
 # ---------------------------------------------------------------- quality
 
 [tool.ruff]
@@ -52,7 +56,11 @@ line-length = 100
 target-version = "py310"
 src = ["src", "tests"]
 # Benchmark input, kept exactly as written: reformatting would change its token count.
-extend-exclude = ["eval/generation/starter"]
+extend-exclude = [
+    "eval/generation/starter",
+    "eval/generation/pricewatch/starter",
+    "eval/generation/pricewatch/reference",
+]
 
 [tool.ruff.format]
 line-ending = "lf"

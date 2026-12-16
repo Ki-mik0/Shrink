@@ -138,7 +138,9 @@ def _download(what: str, encoding: str) -> None:
             folder = download_tokenizer(encoding)
             done = "token counts are now exact and offline"
     except Exception as exc:
-        messages.error(f"download failed: {type(exc).__name__}: {exc}")
+        # RuntimeError carries a ready sentence (e.g. "pip install ..."); others need the type.
+        detail = str(exc) if type(exc) is RuntimeError else f"{type(exc).__name__}: {exc}"
+        messages.error(f"download failed: {detail}")
         raise click.exceptions.Exit(EXIT_ERROR) from None
     messages.info(f"{what} ready in {folder}; {done}")
 
