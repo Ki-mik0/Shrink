@@ -309,6 +309,27 @@ def test_edit_section_holding_a_whole_file_counts_as_the_file() -> None:
     assert (parsed.edits, parsed.edits_failed) == (0, 0)
 
 
+def test_an_unclosed_edit_block_is_not_written_as_the_file() -> None:
+    block = "<<<<<<< SEARCH\nMIGRATIONS = []\n=======\nx\n=======\n"
+    parsed = gen.parse_answer(f"## Edit: backend/app/db.py\n```\n{block}```\n")
+    assert "backend/app/db.py" not in parsed.files
+    assert (parsed.edits, parsed.edits_failed) == (1, 1)
+    assert "not applied" in parsed.problems[0]
+
+
+def test_an_unclosed_edit_block_does_not_swallow_the_next() -> None:
+    open_block = "<<<<<<< SEARCH\nnothing\n=======\nx\n=======\n"
+    good = (
+        "<<<<<<< SEARCH\nfrom app.routers import health\n=======\n"
+        "from app.routers import auth, health\n>>>>>>> REPLACE\n"
+    )
+    parsed = gen.parse_answer(f"## Edit: backend/app/main.py\n```\n{open_block}{good}```\n")
+    main = parsed.files["backend/app/main.py"]
+    assert "from app.routers import auth, health" in main
+    assert "<<<<<<<" not in main and "=======" not in main
+    assert (parsed.edits, parsed.edits_failed) == (2, 1)
+
+
 def test_archive_never_overwrites(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(gen, "RESULTS", tmp_path)
     for text in ('{"prompt_sha256": "a"}', '{"prompt_sha256": "a"}'):
@@ -351,6 +372,20 @@ def test_reasoning_setting_is_saved_and_a_change_asks_again(
     record = json.loads(gen.raw_path("m/x", "L3", 1).read_text(encoding="utf-8"))
     assert record["reasoning"] == "none"
     assert "Reasoning effort: none." in gen.report_path("m/x").read_text(encoding="utf-8")
+
+
+def test_a_row_asked_with_another_reasoning_is_not_compared(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gen, "RESULTS", tmp_path)
+    monkeypatch.setattr(gen.rq, "PAUSE", 0)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    monkeypatch.setattr(gen.rq, "ask", lambda *a, **k: fake_reply(COMPLETE_ANSWER))
+    gen.run("m/x", 1, dry_run=False, only=["original"])
+    gen.run("m/x", 1, dry_run=False, only=["L3"], reasoning="none")
+    table = gen.report_path("m/x").read_text(encoding="utf-8")
+    row = next(line for line in table.splitlines() if line.startswith("| L3"))
+    assert row.startswith("| L3 (reasoning none) |") and row.split(" | ")[5] == "—"
 
 
 def test_lazy_and_dedent_prompts() -> None:
@@ -429,3 +464,154 @@ def test_works_is_cached(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Non
     assert cell == "50%" and broken == ["v: b"]
     monkeypatch.setattr(gen.functional, "available", lambda: False)
     assert gen._works_cell("v", [answer]) == ("—", [])
+
+
+def fake_reply(content: str) -> dict[str, Any]:
+    return {
+        "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
+        "usage": {"prompt_tokens": 1, "completion_tokens": 10},
+    }
+
+
+def behaviour(files: dict[str, str]) -> dict[str, str | None]:
+    """Works once the health router says "fixed"."""
+    fixed = "fixed" in files.get("backend/app/routers/health.py", "")
+    return {"health": None if fixed else "still broken"}
+
+
+BROKEN = f"## File: backend/app/routers/health.py\n{FENCE}python\nSTATE = 'broken'\n{FENCE}\n"
+FIXED = BROKEN.replace("broken", "fixed")
+
+
+@pytest.mark.parametrize("variant", ["original", "original+edits", "edit"])
+def test_tokens_are_counted_until_the_app_works(
+    variant: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gen, "RESULTS", tmp_path)
+    monkeypatch.setattr(gen.rq, "PAUSE", 0)
+    monkeypatch.setattr(gen.functional, "available", lambda: True)
+    monkeypatch.setattr(gen.functional, "run_checks", behaviour)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    replies = iter([BROKEN, FIXED])
+    prompts: list[str] = []
+
+    def fake_ask(model: str, prompt: str, key: str, **kwargs: Any) -> dict[str, Any]:
+        prompts.append(prompt)
+        return fake_reply(next(replies))
+
+    monkeypatch.setattr(gen.rq, "ask", fake_ask)
+    gen.run("m/x", 1, dry_run=False, only=[variant])
+    gen.repair("m/x", [variant], 1, "low")
+    gen.repair("m/x", [variant], 1, "low")  # it works now: nothing more is asked
+    assert len(prompts) == 2
+    first, follow_up = prompts
+    assert follow_up.startswith(first) and BROKEN in follow_up and "still broken" in follow_up
+    assert ("## Patch:" in follow_up[len(first) :]) == (variant == "edit")
+    counter = gen.make_counter()
+    done = gen.outcome(variant, gen.load_chain("m/x", variant, 1), counter.count(first))
+    assert done == gen.Outcome(counter.count(first) + counter.count(follow_up) + 20, False, True, 1)
+    gen.report("m/x")
+    table = gen.report_path("m/x").read_text(encoding="utf-8")
+    assert "## Tokens to a working app" in table and f"| {variant} | 0/1 | 1/1 | 1.0 |" in table
+
+
+def test_a_task_is_unfinished_until_it_works_or_runs_out_of_follow_ups(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gen, "RESULTS", tmp_path)
+    monkeypatch.setattr(gen.rq, "PAUSE", 0)
+    monkeypatch.setattr(gen.functional, "available", lambda: True)
+    monkeypatch.setattr(gen.functional, "run_checks", behaviour)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test")
+    monkeypatch.setattr(gen.rq, "ask", lambda *a, **k: fake_reply(BROKEN))
+    gen.run("m/x", 1, dry_run=False, only=["original"])
+    assert gen.outcome("original", gen.load_chain("m/x", "original", 1), 100) is None
+    gen.report("m/x")
+    assert "Tokens to a working app" not in gen.report_path("m/x").read_text(encoding="utf-8")
+    gen.repair("m/x", ["original"], 1, "low")
+    chain = gen.load_chain("m/x", "original", 1)
+    assert len(chain.requests) == gen.MAX_ROUNDS
+    done = gen.outcome("original", chain, 100)
+    assert done is not None and not done.green and done.fixes == gen.MAX_ROUNDS
+
+
+def test_an_answer_shrink_apply_refuses_does_not_count_as_working(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gen.functional, "available", lambda: True)
+    monkeypatch.setattr(gen.functional, "run_checks", lambda files: {"a": None})
+    broken = f"## Patch: backend/app/db.py\n{FENCE}python\ndef broken(:\n{FENCE}\n"
+    state = gen.state_after("edit", [broken])
+    assert state.problems and not state.green
+    assert "could not apply: backend/app/db.py" in gen.failures_text(state)
+
+
+def test_the_edit_variant_is_what_shrink_edit_prints() -> None:
+    from shrink.brief import BRIEF_NOTE, DEDENT_NOTE, PATCH_NOTE
+
+    context = gen.build_context("edit")
+    assert context.endswith(BRIEF_NOTE + DEDENT_NOTE + PATCH_NOTE)
+    assert gen.prompt_for("edit") == gen.build_prompt(context)
+    assert len(context) < len(gen.build_context("original"))
+
+
+def test_the_control_shows_its_files_in_the_layout_it_asks_for() -> None:
+    shown = gen.context_files(gen.build_context("original+dedent+brief+patch"))
+    db = shown["backend/app/db.py"]
+    assert "\n yield from _database.connections()" in db  # one space per level
+    assert "Open a connection configured" in db  # nothing but the layout changed
+
+
+def test_no_folder_of_this_machine_reaches_the_model() -> None:
+    why = (
+        "ImportError: from 'click.types' "
+        "(C:\\Users\\Someone\\AppData\\Local\\Temp\\shrink-eval-9m1\\project\\click\\types.py) "
+        "'C:\\\\Users\\\\Someone\\\\x' /home/someone/y"
+    )
+    state = gen.State({}, [], {"a": why})
+    text = gen.failures_text(state)
+    assert "Someone" not in text and "someone" not in text and "click\\types.py)" in text
+
+
+def test_the_click_checks_pass_on_the_reference_answer_only(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for name in ("STARTER", "TASK", "RESULTS", "CHECKS", "functional", "TASK_NAME", "TASK_TITLE",
+                 "ALLOWED_ROOTS"):  # fmt: skip
+        monkeypatch.setattr(gen, name, getattr(gen, name))  # put back after the test
+    gen.select_task("click")
+    if not gen.functional.available():
+        pytest.skip(f"click=={gen.functional.VERSION} is not installed")
+    reference = (gen.HERE / "generation" / "click" / "reference.md").read_text(encoding="utf-8")
+    answer = gen.parse_answer(reference)
+    assert answer.edits_failed == 0
+    good, bad = gen.functional.run_checks(answer.files), gen.functional.run_checks({})
+    assert good is not None and bad is not None
+    assert [name for name, why in good.items() if why] == []
+    assert [name for name, why in bad.items() if not why] == [
+        "existing groups, options and help still work"
+    ]
+
+
+def test_a_missed_edit_does_not_make_a_working_app_a_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gen.functional, "available", lambda: True)
+    monkeypatch.setattr(gen.functional, "run_checks", lambda files: {"a": None})
+    answer = (
+        "## Edit: backend/app/db.py\n```\n<<<<<<< SEARCH\nno such line\n=======\nx\n"
+        ">>>>>>> REPLACE\n```\n"
+    )
+    state = gen.state_after("original+edits", [answer])
+    assert state.problems and state.green
+
+
+def test_an_answer_that_could_not_be_applied_is_left_out_of_the_next_apply(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(gen.functional, "available", lambda: True)
+    monkeypatch.setattr(gen.functional, "run_checks", behaviour)
+    broken = f"## Patch: backend/app/routers/health.py\n{FENCE}python\ndef (:\n{FENCE}\n"
+    state = gen.state_after("edit", [broken])
+    assert not state.green and "Send its whole change again" in gen.fix_text("edit", state)
+    assert gen.state_after("edit", [broken, FIXED]).green

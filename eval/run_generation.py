@@ -16,7 +16,10 @@ compact layout: Python with one space per level, JS/HTML/CSS unindented).
 ``+keep`` leaves the functions the task names in code (``create_app()``) whole
 in the context (``shrink --keep``), and ``+patch`` asks for ``## Patch:`` blocks.
 ``+query-expand`` names nothing by hand: the task text is the ``--query``, widened
-by one call (``--expand 1``).
+by one call (``--expand 1``). ``edit`` is not built here at all: it is the output of
+``shrink --edit "<task>"`` on the project, the command the README gives.
+``original+edits`` is the baseline of an agent with an edit tool: the whole project,
+answered with SEARCH/REPLACE edits.
 
 For every answer it records input tokens (exact o200k_base and what the
 provider counted), output tokens, whether the answer was cut off, the time it
@@ -45,18 +48,31 @@ prompt is no longer the same, the next run moves that answer aside and asks agai
     python eval/run_generation.py --runs 3 --variants original,L3,L3+brief
     python eval/run_generation.py --runs 3 --variants L3+brief+lazy,L3+dedent+brief+lazy
     python eval/run_generation.py --report    # rebuild the table from saved answers
+    python eval/run_generation.py --runs 5 --variants original,edit
+    python eval/run_generation.py --runs 5 --variants original,edit --repair
+
+``--repair`` sends every answer that does not work back to the model, at most twice,
+as a follow-up in the same conversation: the request holds the prompt, the earlier
+answers and what failed. After ``shrink --edit`` the failures come from ``shrink apply
+--check``; without shrink they are pasted as a user would paste them. The table counts
+the tokens of every request until the app works.
 """
 
 from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
+import functools
 import hashlib
 import importlib.util
+import io
 import json
 import os
 import re
+import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -70,8 +86,9 @@ import functional
 import run_quality as rq
 from corpus import python_version
 
-from shrink.apply import answer_sections, context_files, merge_sections
+from shrink.apply import answer_sections, apply_answer, context_files, merge_sections
 from shrink.brief import BRIEF_NOTE, DEDENT_NOTE, EDITS_NOTE, LAZY_NOTE, PATCH_NOTE
+from shrink.check import _tail, fix_request
 from shrink.cli import task_names
 from shrink.compressors.auto import AutoCompressor
 from shrink.compressors.chain import ChainCompressor
@@ -79,7 +96,7 @@ from shrink.compressors.dedent import DedentCompressor
 from shrink.compressors.keep import KeepCompressor
 from shrink.compressors.nodocs import NoDocsCompressor
 from shrink.document import Document
-from shrink.edits import EditError, apply_edits, split_edits
+from shrink.edits import EditError, FileEdits, apply_edits, split_edits
 from shrink.observability.stats import make_counter
 from shrink.retrieval.planner import Planner
 
@@ -104,12 +121,20 @@ VARIANTS = [
     "original+dedent+brief+patch",
     # shrink --task "<task>": the functions the task names keep their bodies too
     "L3+task+dedent+brief+patch",
+    # no shrink, the model edits instead of rewriting files
+    "original+edits",
+    # shrink --edit "<task>", exactly what the command prints
+    "edit",
 ]
 #: Variants whose answers a user would write with ``shrink apply``.
 APPLIED = ("+lazy", "+dedent", "+patch")
+#: What tokens are compared with: the first of these that was run.
+BASELINES = ("original", "original+edits")
+#: Follow-up requests an answer that does not work may get.
+MAX_ROUNDS = 2
 _FENCE = re.compile(r"^```[^\n]*\n(.*?)^```", re.M | re.S)
 
-TASKS = ("taskboard", "pricewatch")
+TASKS = ("taskboard", "pricewatch", "click")
 TASK_NAME = "taskboard"
 TASK_TITLE = "accounts and todo lists, backend to frontend, in a FastAPI + JS starter project"
 
@@ -170,9 +195,17 @@ PRICEWATCH_CHECKS: list[tuple[str, Any]] = [
 ]
 
 
+CLICK_CHECKS: list[tuple[str, Any]] = [
+    ("command aliases", lambda f: "aliases" in _get(f, "core.py")),
+    ("duration type", lambda f: "durationparamtype" in _get(f, "types.py")),
+    ("exported", lambda f: "duration" in _get(f, "__init__.py")),
+]
+
+
 def select_task(name: str) -> None:
     """Point the module at one task: its starter project, task text, checks and results."""
     global STARTER, TASK, RESULTS, CHECKS, functional, TASK_NAME, TASK_TITLE  # noqa: PLW0603
+    global ALLOWED_ROOTS  # noqa: PLW0603
     if name == "taskboard":
         return
     folder = HERE / "generation" / name
@@ -187,6 +220,11 @@ def select_task(name: str) -> None:
     assert spec is not None and spec.loader is not None
     functional = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(functional)
+    if name == "click":  # a larger repository: the installed click package
+        CHECKS = CLICK_CHECKS
+        ALLOWED_ROOTS = ("click/",)
+        TASK_TITLE = "command aliases and a duration type in the click package"
+        functional.materialize()
 
 
 def _find(files: dict[str, str], path: str) -> bool:
@@ -207,6 +245,7 @@ class Answer:
     rejected: list[str]  # paths outside the repository or otherwise unsafe
     edits: int = 0  # SEARCH/REPLACE edits in the answer (+edits)
     edits_failed: int = 0
+    problems: tuple[str, ...] = ()  # why edits did not apply
     reverted: int = 0  # invented bodies shrink apply rejected
     restored: int = 0  # files where shrink apply filled something in (+lazy)
     restore_failed: int = 0  # files shrink apply could not merge
@@ -228,6 +267,8 @@ def task_text() -> str:
 def build_context(variant: str) -> str:
     """The repository as files-to-prompt text, compressed like the quality eval;
     ``+brief`` adds the note ``shrink --brief`` writes after its output."""
+    if variant == "edit":
+        return edit_context(str(STARTER), task_text())
     corpus = rq.Corpus(TASK_NAME, starter_files(), [{"q": task_text()}])
     # The edits, lazy and patch notes go after the task.
     for suffix in ("+edits", "+lazy", "+patch"):
@@ -235,10 +276,35 @@ def build_context(variant: str) -> str:
     note = BRIEF_NOTE if variant.endswith("+brief") else ""
     base, *features = variant.removesuffix("+brief").split("+")
     if base == "original" and features:
-        return rq.build_context(corpus, "original") + note
+        if "dedent" not in features:
+            return rq.build_context(corpus, "original") + note
+        # the note asks for the compact layout, so the files are shown in it
+        return framed([DedentCompressor().compress(d, 1) for d in starter_documents()]) + note
     if features and features != ["query"]:
         return context_with(int(base[1]), features) + note
     return rq.build_context(corpus, variant.removesuffix("+brief")) + note
+
+
+def starter_documents() -> list[Document]:
+    return [Document(text, path=label) for label, text in starter_files()]
+
+
+def framed(docs: list[Document]) -> str:
+    """Files as ``files-to-prompt`` prints them."""
+    return "".join(f"{doc.path}\n---\n{doc.text.rstrip()}\n---\n" for doc in docs)
+
+
+@functools.lru_cache
+def edit_context(starter: str, task: str) -> str:
+    """``files-to-prompt | shrink --edit TASK``, run as a user runs it. The arguments
+    are only the cache key: the command reads the current task's files."""
+    done = subprocess.run(
+        [sys.executable, "-m", "shrink", "--edit", task],
+        input=framed(starter_documents()).encode("utf-8"),
+        capture_output=True,
+        check=True,
+    )
+    return done.stdout.decode("utf-8").replace("\r\n", "\n")
 
 
 def named_in_task() -> frozenset[str]:
@@ -260,13 +326,13 @@ def context_with(level: int, features: list[str]) -> str:
         compressor = KeepCompressor(compressor, named_in_task())
     if "task" in features:  # shrink --task "<task text>" --keep create_app
         compressor = KeepCompressor(compressor, named_in_task() | task_names(task_text()))
-    docs = [Document(text, path=label) for label, text in starter_files()]
+    docs = starter_documents()
     if "query-expand" in features:
         plans = Planner(query=task_text(), expand=1).plan(docs, level, compressor.compress)
         docs = [plan.output or plan.doc for plan in plans]
     else:
         docs = [compressor.compress(doc, level) for doc in docs]
-    return "".join(f"{doc.path}\n---\n{doc.text.rstrip()}\n---\n" for doc in docs)
+    return framed(docs)
 
 
 def build_prompt(context: str) -> str:
@@ -313,9 +379,53 @@ def safe_path(path: str) -> bool:
     )
 
 
-def parse_answer(text: str, shown: dict[str, str] | None = None) -> Answer:
+def apply_file_edits(
+    files: dict[str, str], file_edits: list[FileEdits], starter: dict[str, str]
+) -> tuple[int, int, list[str]]:
+    """Apply the edit sections to ``files``; ``(edits, failed, why they failed)``."""
+    edits = failed = 0
+    problems: list[str] = []
+    for item in file_edits:
+        path = item.path.replace("\\", "/")
+        edits += len(item.edits) + item.malformed
+        if item.malformed:  # an edit tool refuses it: the markers are not file content
+            failed += item.malformed
+            problems.append(
+                f"{path}: {item.malformed} edit block(s) not in the SEARCH / ======= / REPLACE"
+                " form and not applied"
+            )
+            if not item.edits:
+                continue
+        current = files.get(path, starter.get(path))
+        whole = _FENCE.search(item.body)
+        if not item.edits and whole is not None and safe_path(path):
+            files[path] = whole.group(1)  # an "Edit" section holding the whole file
+            continue
+        if not safe_path(path) or current is None or not item.edits:
+            failed += max(len(item.edits), 1)
+            problems.append(f"{path}: not an edit of a file in the project")
+            continue
+        # one by one, as an edit tool does: a miss does not undo the others
+        changed = current
+        for edit in item.edits:
+            try:
+                changed = apply_edits(changed, [edit])
+            except EditError as exc:
+                failed += 1
+                first = edit.search.strip().splitlines()[0] if edit.search.strip() else ""
+                why = str(exc).partition(": ")[2]
+                problems.append(f"{path}: the edit starting {first!r} was not applied: {why}")
+        if changed != current:
+            files[path] = changed
+    return edits, failed, problems
+
+
+def parse_answer(
+    text: str, shown: dict[str, str] | None = None, base: dict[str, str] | None = None
+) -> Answer:
     """Split '## File: path' + fenced block answers into files; apply '## Edit: path'
-    SEARCH/REPLACE blocks to the starter project's real files, as a tool would.
+    SEARCH/REPLACE blocks to the files of ``base`` (the starter project's), as a tool
+    would.
     ``shown`` (the files of the context): merge every section as
     ``shrink apply --context`` does."""
     files: dict[str, str] = {}
@@ -328,25 +438,10 @@ def parse_answer(text: str, shown: dict[str, str] | None = None) -> Answer:
             files[section.path] = section.content
         else:
             rejected.append(section.path)
-    starter = dict(starter_files())
-    edits = failed = 0
-    for item in file_edits:
-        path = item.path.replace("\\", "/")
-        edits += len(item.edits)
-        base = files.get(path, starter.get(path))
-        whole = _FENCE.search(item.body)
-        if not item.edits and whole is not None and safe_path(path):
-            files[path] = whole.group(1)  # an "Edit" section holding the whole file
-            continue
-        if not safe_path(path) or base is None or not item.edits:
-            failed += max(len(item.edits), 1)
-            continue
-        try:
-            files[path] = apply_edits(base, item.edits)
-        except EditError:
-            failed += len(item.edits)
+    starter = dict(starter_files()) if base is None else base
+    edits, failed, problems = apply_file_edits(files, file_edits, starter)
     if shown is None:
-        return Answer(files, rejected, edits, failed)
+        return Answer(files, rejected, edits, failed, tuple(problems))
     merged, errors = merge_sections(sections, starter.get, shown)
     reports = [result.report for result in merged.values()]
     files.update({path: result.text for path, result in merged.items()})
@@ -357,6 +452,7 @@ def parse_answer(text: str, shown: dict[str, str] | None = None) -> Answer:
         rejected,
         edits,
         failed,
+        tuple(problems),
         restored=sum(report.restored for report in reports),
         restore_failed=len(errors),
         stubs_left=sum(len(report.unresolved) for report in reports),
@@ -390,9 +486,13 @@ def completeness(answer: Answer) -> dict[str, Any]:
     }
 
 
+def is_applied(variant: str) -> bool:
+    return variant == "edit" or any(feature in variant for feature in APPLIED)
+
+
 def answer_of(variant: str, content: str) -> Answer:
     """The files of an answer as the variant's tooling would write them."""
-    if not any(feature in variant for feature in APPLIED):
+    if not is_applied(variant):
         return parse_answer(content)
     return parse_answer(content, shown=context_files(build_context(variant)))
 
@@ -559,7 +659,7 @@ class Row:
 
 
 def _restored_cell(variant: str, checks: list[dict[str, Any]]) -> str:
-    if not any(feature in variant for feature in APPLIED):
+    if not is_applied(variant):
         return "—"
     parts = [f"{sum(c['restored'] for c in checks)} files"]
     for key, label in (
@@ -619,137 +719,309 @@ def summarise(variant: str, records: list[dict[str, Any]], input_tokens: int) ->
     return Row(cells, input_tokens + output, missing, broken)
 
 
-# ------------------------------------------------------------------ repair round
-# shrink apply --check: an answer that fails the behaviour tests goes back to the
-# model once, with the failures, as a user would send the fix request it prints.
+# ------------------------------------------------------------------ fix rounds
+# An answer that does not work goes back to the model in the same conversation, with
+# what failed, until the app works or MAX_ROUNDS follow-ups were used.
 
 
-def repair_path(model: str, variant: str, run: int) -> Path:
-    return raw_path(model, variant, run).parent / "repairs" / raw_path(model, variant, run).name
+@dataclass(frozen=True)
+class State:
+    """The project after some answers, and what is still wrong with it."""
+
+    files: dict[str, str]
+    problems: list[str]  # answers that could not be applied
+    results: dict[str, str | None]  # behaviour checks
+    unseen: tuple[tuple[str, str], ...] = ()  # (path, function) kept: shown as a stub
+
+    @property
+    def green(self) -> bool:
+        # what shrink apply refused has no results; an edit that missed is no
+        # failure if the app works without it
+        return bool(self.results) and not any(self.results.values())
 
 
-def failures_text(result: dict[str, str | None]) -> str:
-    return "\n".join(f"FAILED {name}: {why}" for name, why in result.items() if why)
+def _applied_by_shrink(
+    variant: str, answers: list[str]
+) -> tuple[dict[str, str], list[str], tuple[tuple[str, str], ...]]:
+    """``shrink apply first.md fix.md --context context.txt --check ...`` in a copy of
+    the starter project: the files it would write, or why it would write nothing."""
+    merged: dict[str, str] = {}
+    with tempfile.TemporaryDirectory(prefix="shrink-eval-") as tmp:
+        root = Path(tmp).resolve()
+        for path, text in starter_files():
+            (root / path).parent.mkdir(parents=True, exist_ok=True)
+            (root / path).write_text(text, encoding="utf-8", newline="\n")
+
+        def check(changes: list[tuple[Path, bytes]]) -> bool:
+            for target, data in changes:
+                path = target.relative_to(root).as_posix()
+                if safe_path(path):
+                    merged[path] = data.decode("utf-8-sig").replace("\r\n", "\n")
+            return True
+
+        with contextlib.redirect_stderr(io.StringIO()):
+            reports, errors = apply_answer(
+                answers[0],
+                root,
+                dry_run=True,
+                context=build_context(variant),
+                fixes=answers[1:],
+                check=check,
+            )
+    unseen = tuple((r.path, name) for r in reports for name in r.reverted)
+    return merged, errors, unseen
 
 
-def repair_prompt(variant: str, content: str, result: dict[str, str | None]) -> str:
-    from shrink.check import fix_request
+def state_after(variant: str, answers: list[str]) -> State:
+    unseen: tuple[tuple[str, str], ...] = ()
+    if is_applied(variant):
+        # an answer that cannot be applied wrote nothing: it is left out of the
+        # next ``shrink apply``, and the model is asked for its change again
+        files, problems, accepted = {}, [], []
+        for answer in answers:
+            merged, problems, rejected = _applied_by_shrink(variant, [*accepted, answer])
+            if not problems:
+                accepted.append(answer)
+                files, unseen = merged, rejected
+    else:
+        files, problems = {}, []
+        current = dict(starter_files())
+        for content in answers:
+            answer = parse_answer(content, base=current)
+            files.update(answer.files)
+            current.update(answer.files)
+            problems = list(answer.problems)  # only the latest answer's: it replaces them
+    results = {} if problems and is_applied(variant) else (works(files) or {})
+    return State(files, problems, results, unseen)
 
-    return f"{prompt_for(variant)}\n\n## Your previous answer\n\n{content}\n\n" + fix_request(
-        "the project's behaviour tests", failures_text(result)
+
+_SEP = r"(?:\\{1,2}|/)"  # in a repr a backslash is doubled
+_WORK_DIR = re.compile(rf"[A-Za-z]:{_SEP}[^\s'\"()]*?shrink-eval-\w+{_SEP}(?:project{_SEP})?")
+_HOME = re.compile(rf"(?:[A-Za-z]:{_SEP}Users|/home|/Users){_SEP}[^\\/\s'\"]+")
+
+
+def without_local_paths(text: str) -> str:
+    """Test output goes to the model's provider: no folders of this machine in it."""
+    text = _WORK_DIR.sub("", text)
+    for folder in (HERE.parent, Path(sys.prefix), Path(sys.base_prefix)):
+        for spelled in (str(folder), folder.as_posix(), str(folder).replace("\\", "\\\\")):
+            text = text.replace(spelled, "<local>")
+    return _HOME.sub("~", text)
+
+
+def failures_text(state: State) -> str:
+    lines = [f"could not apply: {problem}" for problem in state.problems]
+    lines += [f"FAILED {name}: {why}" for name, why in state.results.items() if why]
+    return without_local_paths(_tail("\n".join(lines)))
+
+
+def fix_text(variant: str, state: State) -> str:
+    """What the user sends back: the text ``shrink apply --check`` prints, or, without
+    shrink, the failures with a plain request."""
+    if is_applied(variant) and state.problems:
+        fence = "`" * 3
+        return (
+            "Your last answer could not be applied, so nothing of it was used:\n"
+            f"{fence}\n{failures_text(state)}\n{fence}\n\n"
+            "Send its whole change again, in the same format.\n"
+        )
+    if is_applied(variant):
+        changes = [(STARTER / path, text.encode()) for path, text in state.files.items()]
+        return fix_request(
+            "the project's behaviour tests",
+            failures_text(state),
+            STARTER,
+            changes,
+            kept=state.unseen,
+        )
+    fence = "`" * 3
+    how = (
+        "with your changes in the same format as before"
+        if variant.endswith("+edits")
+        else "with the files you need to change, each in full, in the same format as before"
+    )
+    return (
+        "The code in your answer does not work yet. Fix it.\n\n"
+        f"Test output:\n{fence}\n{failures_text(state)}\n{fence}\n\n"
+        f"Answer only {how}. Your previous answer stays applied: the fix goes on top of it.\n"
     )
 
 
-def repaired_files(variant: str, first: Answer, content: str) -> dict[str, str]:
-    """The first answer's files with the repair answer merged over them, the way
-    ``shrink apply --context`` would merge it into a repository holding the first."""
-    starter = dict(starter_files())
-    sections = [s for s in answer_sections(content) if safe_path(s.path)]
-    if any(feature in variant for feature in APPLIED):
-        shown = {**context_files(build_context(variant)), **first.files}
-    else:
-        shown = None
-    merged, errors = merge_sections(sections, lambda p: first.files.get(p, starter.get(p)), shown)
-    files = dict(first.files)
-    files.update({path: r.text for path, r in merged.items() if path not in errors})
-    return files
+def round_prompt(variant: str, answers: list[str], requests: list[str]) -> str:
+    """The whole conversation a follow-up sends: every request is billed for it."""
+    parts = [prompt_for(variant)]
+    for answer, request in zip(answers, requests, strict=True):
+        parts.append(f"## Your previous answer\n\n{answer}\n\n{request}")
+    return "\n\n".join(parts)
+
+
+def repair_path(model: str, variant: str, run: int, number: int = 1) -> Path:
+    path = raw_path(model, variant, run)
+    return path.parent / "repairs" / str(number) / path.name
+
+
+@dataclass(frozen=True)
+class Chain:
+    """One task: the first answer and the follow-ups saved for it."""
+
+    records: list[dict[str, Any]]
+    requests: list[str]
+
+    @property
+    def answers(self) -> list[str]:
+        return [record["content"] for record in self.records]
+
+
+def load_chain(model: str, variant: str, run: int) -> Chain | None:
+    """``None`` without an answer to the current prompt. A follow-up that no longer
+    continues the conversation before it is ignored."""
+    first = raw_path(model, variant, run)
+    if not first.is_file():
+        return None
+    record = json.loads(first.read_text(encoding="utf-8"))
+    if record.get("prompt_sha256") != prompt_hash(prompt_for(variant)):
+        return None
+    chain = Chain([record], [])
+    for number in range(1, MAX_ROUNDS + 1):
+        path = repair_path(model, variant, run, number)
+        if not path.is_file():
+            break
+        fix = json.loads(path.read_text(encoding="utf-8"))
+        prompt = round_prompt(variant, chain.answers, [*chain.requests, fix["request"]])
+        if fix.get("prompt_sha256") != prompt_hash(prompt):
+            break
+        chain = Chain([*chain.records, fix], [*chain.requests, fix["request"]])
+    return chain
 
 
 def repair(model: str, variants: list[str], runs: int, reasoning: str) -> None:
     key = os.environ.get("OPENROUTER_API_KEY", "")
     if not key:
         sys.exit("set OPENROUTER_API_KEY first")
+    if not functional.available():
+        sys.exit("--repair needs the behaviour checks: pip install -r eval/requirements-...")
     calls = 0
     for variant in variants:
-        for number in range(1, runs + 1):
-            first_path, path = raw_path(model, variant, number), repair_path(model, variant, number)
-            if not first_path.is_file() or path.is_file():
+        for run_number in range(1, runs + 1):
+            chain = load_chain(model, variant, run_number)
+            if chain is None:
+                print(f"{variant} run {run_number}: no answer to the current prompt; run it first")
                 continue
-            record = json.loads(first_path.read_text(encoding="utf-8"))
-            if not is_current(first_path, prompt_for(variant), reasoning):
-                print(f"{variant} run {number}: the saved answer is stale; run the eval first")
+            if chain.records[0].get("reasoning", DEFAULT_REASONING) != reasoning:
+                print(f"{variant} run {run_number}: asked with another --reasoning")
                 continue
-            first = answer_of(variant, record["content"])
-            result = works(first.files)
-            if result is None or not any(result.values()):
-                continue  # passes already (or cannot be checked): nothing to repair
-            prompt = repair_prompt(variant, record["content"], result)
-            if calls:
-                time.sleep(rq.PAUSE)
-            started = time.perf_counter()
-            print(f"{variant:<9} run {number}: asking for a fix...", flush=True)
-            try:
-                reply = rq.ask(model, prompt, key, system=SYSTEM, max_tokens=MAX_TOKENS,
-                               on_chunk=Progress(started), reasoning=reasoning)  # fmt: skip
-            except (rq.DailyLimitError, rq.TemporaryLimitError) as exc:
-                print(f"stopped: {str(exc)[:160]}; run again later")
-                return
-            calls += 1
-            choice = reply["choices"][0]
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(
-                json.dumps(
-                    {
-                        "variant": f"{variant}+repair",
-                        "run": number,
-                        "prompt_sha256": prompt_hash(prompt),
-                        "first_sha256": record["prompt_sha256"],
-                        "seconds": round(time.perf_counter() - started, 1),
-                        "finish_reason": choice.get("finish_reason", ""),
-                        "usage": reply.get("usage", {}),
-                        "input_tokens": make_counter().count(prompt),
-                        "content": choice["message"].get("content") or "",
-                    },
-                    ensure_ascii=False,
-                    indent=1,
-                ),
-                encoding="utf-8",
-                newline="\n",
-            )
-            print(f"\r{variant:<9} run {number}: fix saved" + " " * 30)
+            while len(chain.requests) < MAX_ROUNDS:
+                state = state_after(variant, chain.answers)
+                if state.green:
+                    break
+                request = fix_text(variant, state)
+                prompt = round_prompt(variant, chain.answers, [*chain.requests, request])
+                number = len(chain.requests) + 1
+                if calls:
+                    time.sleep(rq.PAUSE)
+                started = time.perf_counter()
+                print(f"{variant:<9} run {run_number}: asking for fix {number}...", flush=True)
+                try:
+                    reply = rq.ask(model, prompt, key, system=SYSTEM, max_tokens=MAX_TOKENS,
+                                   on_chunk=Progress(started), reasoning=reasoning)  # fmt: skip
+                except (rq.DailyLimitError, rq.TemporaryLimitError) as exc:
+                    print(f"stopped: {str(exc)[:160]}; run again later")
+                    return
+                calls += 1
+                choice = reply["choices"][0]
+                fix = {
+                    "variant": f"{variant}+repair",
+                    "run": run_number,
+                    "round": number,
+                    "request": request,
+                    "prompt_sha256": prompt_hash(prompt),
+                    "seconds": round(time.perf_counter() - started, 1),
+                    "finish_reason": choice.get("finish_reason", ""),
+                    "usage": reply.get("usage", {}),
+                    "input_tokens": make_counter().count(prompt),
+                    "content": choice["message"].get("content") or "",
+                }
+                path = repair_path(model, variant, run_number, number)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(
+                    json.dumps(fix, ensure_ascii=False, indent=1), encoding="utf-8", newline="\n"
+                )
+                print(f"\r{variant:<9} run {run_number}: fix {number} saved" + " " * 30)
+                chain = Chain([*chain.records, fix], [*chain.requests, request])
 
 
-def repair_lines(model: str, inputs: dict[str, int], base_total: float) -> list[str]:
-    """One row per variant: Works and total tokens after at most one repair round."""
+@dataclass(frozen=True)
+class Outcome:
+    """What one task cost and whether it ended with a working app."""
+
+    tokens: float  # input and output of every request
+    green_at_once: bool
+    green: bool
+    fixes: int
+
+
+def outcome(variant: str, chain: Chain, input_tokens: int) -> Outcome | None:
+    """``None`` while the task is unfinished: not working, with follow-ups left."""
+    at_once = state_after(variant, chain.answers[:1]).green
+    green = at_once if len(chain.records) == 1 else state_after(variant, chain.answers).green
+    if not green and len(chain.requests) < MAX_ROUNDS:
+        return None
     counter = make_counter()
-    rows = []
-    for variant in VARIANTS:
-        firsts = [raw_path(model, variant, n) for n in range(1, 10)]
-        firsts = [p for p in firsts if p.is_file()]
-        if not firsts or not any(repair_path(model, variant, n).is_file() for n in range(1, 10)):
-            continue
-        shares, totals = [], []
-        for first_path in firsts:
-            record = json.loads(first_path.read_text(encoding="utf-8"))
-            first = answer_of(variant, record["content"])
-            out = float(
-                record["usage"].get("completion_tokens") or counter.count(record["content"])
-            )
-            total = inputs[variant] + out
-            files = first.files
-            fix_path = repair_path(model, variant, record["run"])
-            if fix_path.is_file():
-                fix = json.loads(fix_path.read_text(encoding="utf-8"))
-                files = repaired_files(variant, first, fix["content"])
-                fix_out = fix["usage"].get("completion_tokens") or counter.count(fix["content"])
-                total += fix["input_tokens"] + float(fix_out)
-            result = works(files) or {}
-            shares.append(sum(v is None for v in result.values()) / max(len(result), 1))
-            totals.append(total)
-        avg = mean(totals)
-        saved = f"{(avg - base_total) / base_total * 100:+.1f}%" if base_total else ""
-        rows.append(f"| {variant} | {avg:.0f} | {saved} | {mean(shares) * 100:.0f}% |")
-    if not rows:
+    tokens = 0.0
+    for number, record in enumerate(chain.records):
+        out = record["usage"].get("completion_tokens") or counter.count(record["content"])
+        tokens += (record["input_tokens"] if number else input_tokens) + float(out)
+    return Outcome(tokens, at_once, green, len(chain.requests))
+
+
+def efforts_of(records: list[dict[str, Any]]) -> list[str]:
+    """The reasoning settings answers were asked with. Hidden thinking is billed as
+    output, so only rows with the same setting are compared."""
+    return sorted({r.get("reasoning", DEFAULT_REASONING) for r in records})
+
+
+def repair_lines(model: str, inputs: dict[str, int]) -> list[str]:
+    """One row per variant whose tasks are all finished: tokens to a working app."""
+    if not functional.available():
         return []
+    finished: dict[str, list[Outcome]] = {}
+    efforts: dict[str, list[str]] = {}
+    for variant in VARIANTS:
+        chains = [c for n in range(1, 10) if (c := load_chain(model, variant, n)) is not None]
+        outcomes = [outcome(variant, chain, inputs[variant]) for chain in chains]
+        done = [o for o in outcomes if o is not None]
+        if done and len(done) == len(outcomes):
+            finished[variant] = done
+            efforts[variant] = efforts_of([c.records[0] for c in chains])
+    if not any(o.fixes for done in finished.values() for o in done):
+        return []  # nothing was sent back yet
+    base = {name: mean(o.tokens for o in finished[name]) for name in BASELINES if name in finished}
+    rows = []
+    for variant, done in finished.items():
+        tokens = mean(o.tokens for o in done)
+        working = [o.tokens for o in done if o.green]
+        same = {name for name in base if efforts[name] == efforts[variant]}
+        cells = [
+            variant if same or not base else f"{variant} (reasoning {', '.join(efforts[variant])})",
+            f"{sum(o.green_at_once for o in done)}/{len(done)}",
+            f"{sum(o.green for o in done)}/{len(done)}",
+            f"{mean(o.fixes for o in done):.1f}",
+            f"{tokens:.0f}",
+            f"{mean(working):.0f}" if working else "—",
+            *[percent(tokens, base[name]) if name in same else "—" for name in BASELINES],
+        ]
+        rows.append(f"| {' | '.join(cells)} |")
     return [
         "",
-        "## After one repair round (shrink apply --check)",
+        "## Tokens to a working app",
         "",
-        "An answer that fails the behaviour tests goes back to the model once with the "
-        "failures; its fix is merged over the first answer. Total counts both requests.",
+        f"An answer that does not work goes back in the same conversation, at most {MAX_ROUNDS} "
+        "times. A task works when every behaviour check passes. Tokens: input and output of "
+        "all its requests, mean over all tasks, the ones that never worked included.",
         "",
-        "| Context | Total | Total saved | Works |",
-        "| --- | ---: | ---: | ---: |",
+        "| Context | Works at once | Works in the end | Follow-ups | Tokens | Tokens, working only"
+        " | vs original | vs original+edits |",
+        "| --- " + "| ---: " * 7 + "|",
         *rows,
     ]
 
@@ -785,7 +1057,8 @@ def report(model: str) -> None:
         " | Works | Python parses | Edits applied | Restored | Time, s |",
         "| --- " + "| ---: " * 12 + "|",
     ]
-    base_total = 0.0
+    bases = [v for v in BASELINES if rows.get(v)]
+    base_total = summarise(bases[0], rows[bases[0]], inputs[bases[0]]).total if bases else 0.0
     missing: list[str] = []
     broken: list[str] = []
     for variant in VARIANTS:
@@ -794,8 +1067,10 @@ def report(model: str) -> None:
             continue
         label = variant if all(r["current"] for r in records) else f"{variant} (stale)"
         row = summarise(variant, records, inputs[variant])
-        base_total = base_total or (row.total if variant == "original" else 0.0)
-        row.cells[2] = percent(row.total, base_total)
+        comparable = not bases or efforts_of(records) == efforts_of(rows[bases[0]])
+        if not comparable:
+            label += f" (reasoning {', '.join(efforts_of(records))})"
+        row.cells[2] = percent(row.total, base_total) if comparable else "—"
         cells = [label, str(inputs[variant]), percent(inputs[variant], inputs["original"])]
         lines.append(f"| {' | '.join(cells + row.cells)} |")
         missing += row.missing
@@ -806,7 +1081,7 @@ def report(model: str) -> None:
             "(stale): the answer was given for an older prompt (shrink has changed since); "
             "run the eval again to replace it.",
         ]
-    lines += repair_lines(model, inputs, base_total)
+    lines += repair_lines(model, inputs)
     if missing:
         lines += ["", "## Missing parts", ""] + [f"- {item}" for item in missing]
     if broken:
@@ -830,7 +1105,7 @@ def main() -> None:
     parser.add_argument(
         "--repair",
         action="store_true",
-        help="send each saved answer that fails the behaviour tests back once (--check)",
+        help="send each saved answer that does not work back to the model, up to twice",
     )
     parser.add_argument("--redo", choices=VARIANTS, help="ask again for one context variant")
     parser.add_argument(
