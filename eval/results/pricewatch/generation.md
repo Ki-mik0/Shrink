@@ -5,10 +5,13 @@ Reasoning effort: low. Input tokens: whole prompt, o200k_base. Output tokens: as
 
 | Context | Input | Input saved | Output | Total | Total saved | Cut off | Complete | Works | Python parses | Edits applied | Restored | Time, s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| original | 5851 | +0.0% | 5594 | 11445 | +0.0% | 0/3 | 100% | 90% | 21/21 | — | — | 126 |
-| L3 | 4030 | -31.1% | 5596 | 9626 | -15.9% | 0/3 | 100% | 18% | 21/21 | — | — | 149 |
-| L3+keep+dedent+brief+patch | 4177 | -28.6% | 4836 | 9013 | -21.3% | 0/3 | 100% | 88% | 21/21 | — | 10 files, 6 invented bodies rejected | 117 |
-| original+dedent+brief+patch | 6059 | +3.6% | 4679 | 10738 | -6.2% | 0/3 | 100% | 41% | 21/21 | — | 9 files | 129 |
+| original | 5851 | +0.0% | 5421 | 11272 | +0.0% | 0/5 | 100% | 94% | 35/35 | — | — | 755 |
+| L3 | 4030 | -31.1% | 5596 | 9626 | -14.6% | 0/3 | 100% | 18% | 21/21 | — | — | 149 |
+| L3+keep+dedent+brief+patch | 4177 | -28.6% | 4836 | 9013 | -20.0% | 0/3 | 100% | 88% | 21/21 | — | 10 files, 6 invented bodies rejected | 117 |
+| original+dedent+brief+patch (stale) | 5867 | +0.3% | 4679 | 10546 | -6.4% | 0/3 | 100% | 41% | 21/21 | — | 9 files | 129 |
+| edit | 4323 | -26.1% | 4993 | 9316 | -17.4% | 0/5 | 100% | 81% | 35/35 | — | 16 files, 3 invented bodies rejected | 735 |
+
+(stale): the answer was given for an older prompt (shrink has changed since); run the eval again to replace it.
 
 ## Failed behaviour checks (one line per answer)
 
@@ -23,3 +26,8 @@ Reasoning effort: low. Input tokens: whole prompt, o200k_base. Output tokens: as
 - original+dedent+brief+patch: a database of the old version upgrades; alpha still works and parse_price is unchanged; beta: European prices, relative links, stock and EAN; compare: a store that fails is reported, the others still answer; compare: an offer without a GTIN joins a GTIN group with the same title; compare: nothing in stock means no cheapest offer; compare: offers of one GTIN are grouped and sorted by price; compare: products ordered by cheapest price, sold-out ones last; compare: q is required, trimmed, 1-100 characters; compare: the cheapest offer is in stock; savings count only offers in stock; compare: without a GTIN, offers match by normalised title; gamma: JSON prices become exact cents; history: a price is recorded once and again only when it changes; history: paged, an unknown key is empty, a missing key is 400
 - original+dedent+brief+patch: a database of the old version upgrades; alpha still works and parse_price is unchanged; beta: European prices, relative links, stock and EAN; compare: a store that fails is reported, the others still answer; compare: an offer without a GTIN joins a GTIN group with the same title; compare: nothing in stock means no cheapest offer; compare: offers of one GTIN are grouped and sorted by price; compare: products ordered by cheapest price, sold-out ones last; compare: q is required, trimmed, 1-100 characters; compare: the cheapest offer is in stock; savings count only offers in stock; compare: without a GTIN, offers match by normalised title; gamma: JSON prices become exact cents; history: a price is recorded once and again only when it changes; history: paged, an unknown key is empty, a missing key is 400
 - original+dedent+brief+patch: compare: q is required, trimmed, 1-100 characters; history: paged, an unknown key is empty, a missing key is 400
+- edit: beta: European prices, relative links, stock and EAN; compare: an offer without a GTIN joins a GTIN group with the same title; compare: nothing in stock means no cheapest offer; compare: offers of one GTIN are grouped and sorted by price; compare: the cheapest offer is in stock; savings count only offers in stock; compare: without a GTIN, offers match by normalised title
+- edit: beta: European prices, relative links, stock and EAN; compare: nothing in stock means no cheapest offer; compare: offers of one GTIN are grouped and sorted by price; compare: the cheapest offer is in stock; savings count only offers in stock
+- edit: beta: European prices, relative links, stock and EAN; compare: offers of one GTIN are grouped and sorted by price
+- edit: beta: European prices, relative links, stock and EAN; compare: offers of one GTIN are grouped and sorted by price
+- edit: beta: European prices, relative links, stock and EAN; compare: offers of one GTIN are grouped and sorted by price

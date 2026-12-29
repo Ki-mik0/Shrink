@@ -1,0 +1,33 @@
+{
+ "model": "particle-ai/particle-1:free",
+ "variant": "edit",
+ "run": 1,
+ "prompt_sha256": "74f2838f646d7d56",
+ "reasoning": "none",
+ "seconds": 26.5,
+ "finish_reason": "stop",
+ "usage": {
+  "prompt_tokens": 30894,
+  "completion_tokens": 1567,
+  "total_tokens": 32461,
+  "cost": 0,
+  "is_byok": false,
+  "prompt_tokens_details": {
+   "cached_tokens": 0,
+   "cache_write_tokens": 0,
+   "audio_tokens": 0,
+   "video_tokens": 0
+  },
+  "cost_details": {
+   "upstream_inference_cost": 0,
+   "upstream_inference_prompt_cost": 0,
+   "upstream_inference_completions_cost": 0
+  },
+  "completion_tokens_details": {
+   "reasoning_tokens": 0,
+   "image_tokens": 0,
+   "audio_tokens": 0
+  }
+ },
+ "content": "## Patch: click/core.py\n```python\ndef _check_alias_conflicts(\n group: Group, name: str, aliases: cabc.Sequence[str], cmd: Command | None = None\n) -> None:\n \"\"\"Raise ``ValueError`` if ``name`` or any alias is already used by another command of the group.\"\"\"\n used: dict[str, str] = {}\n for existing_name, existing_cmd in group.commands.items():\n  if existing_cmd is cmd:\n   continue\n  used[existing_name] = existing_name\n  for alias in getattr(existing_cmd, \"aliases\", ()):\n   used[alias] = existing_name\n for candidate in (name, *aliases):\n  if candidate in used:\n   raise ValueError(\n    f\"The name {candidate!r} is already used by another command of the group.\"\n   )\n```\n\n```python\nclass Group(Command):\n ...\n aliases: list[str]\n\n def __init__(\n  self,\n  name: str | None = None,\n  commands: cabc.MutableMapping[str, Command]\n  | cabc.Sequence[Command]\n  | None = None,\n  invoke_without_command: bool = False,\n  no_args_is_help: bool | None = None,\n  subcommand_metavar: str | None = None,\n  chain: bool = False,\n  result_callback: t.Callable[..., t.Any] | None = None,\n  aliases: cabc.Sequence[str] | None = None,\n  **kwargs: t.Any,\n ) -> None:\n  ...\n\n def add_command(\n  self,\n  cmd: Command,\n  name: str | None = None,\n  aliases: cabc.Sequence[str] | None = None,\n ) -> None:\n  \"\"\"Registers another :class:`Command` with this group.\"\"\"\n  name = name or cmd.name\n  if name is None:\n   raise TypeError(\"Command has no name.\")\n  _check_nested_chain(self, name, cmd, register=True)\n  alias_list = list(aliases) if aliases is not None else list(getattr(cmd, \"aliases\", ()))\n  _check_alias_conflicts(self, name, alias_list, cmd)\n  cmd.aliases = alias_list\n  self.commands[name] = cmd\n\n def command(\n  self, *args: t.Any, **kwargs: t.Any\n ) -> t.Callable[[t.Callable[..., t.Any]], Command] | Command:\n  \"\"\"A shortcut decorator for declaring and attaching a command to the group.\"\"\"\n  aliases = kwargs.pop(\"aliases\", None)\n\n  def decorator(f: t.Callable[..., t.Any]) -> Command:\n   cmd = command(*args, **kwargs)(f)\n   self.add_command(cmd, aliases=aliases)\n   return cmd\n\n  return decorator\n\n def group(\n  self, *args: t.Any, **kwargs: t.Any\n ) -> t.Callable[[t.Callable[..., t.Any]], Group] | Group:\n  \"\"\"A shortcut decorator for declaring and attaching a group to the group.\"\"\"\n  aliases = kwargs.pop(\"aliases\", None)\n\n  def decorator(f: t.Callable[..., t.Any]) -> Group:\n   cmd = group(*args, **kwargs)(f)\n   self.add_command(cmd, aliases=aliases)\n   return cmd\n\n  return decorator\n\n def get_command(self, ctx: Context, cmd_name: str) -> Command | None:\n  \"\"\"Given a context and a command name, this returns a :class:`Command` object if it exists or returns ``None``.\"\"\"\n  rv = self.commands.get(cmd_name)\n  if rv is not None:\n   return rv\n  for cmd in self.commands.values():\n   if cmd_name in getattr(cmd, \"aliases\", ()):\n    return cmd\n  return None\n\n def format_commands(self, ctx: Context, formatter: HelpFormatter) -> None:\n  \"\"\"Extra format methods for multi methods that adds all the commands after the options.\"\"\"\n  commands = []\n  for subcommand in self.list_commands(ctx):\n   cmd = self.get_command(ctx, subcommand)\n   if cmd is None:\n    continue\n   if cmd.hidden:\n    continue\n   aliases = getattr(cmd, \"aliases\", ())\n   if aliases:\n    subcommand = f\"{subcommand} ({', '.join(aliases)})\"\n   commands.append((subcommand, cmd))\n  if len(commands):\n   limit = formatter.width - 6 - max(len(cmd[0]) for cmd in commands)\n   rows = []\n   for subcommand, cmd in commands:\n    help = cmd.get_short_help_str(limit)\n    rows.append((subcommand, help))\n   if rows:\n    with formatter.section(_(\"Commands\")):\n     formatter.write_dl(rows)\n```\n\n```python\nclass Command:\n ...\n aliases: list[str]\n```\n\n```python\nclass CommandCollection(Group):\n ...\n def get_command(self, ctx: Context, cmd_name: str) -> Command | None:\n  for source in self.sources:\n   rv = source.get_command(ctx, cmd_name)\n   if rv is not None:\n    return rv\n  return None\n```\n\n## Patch: click/types.py\n```python\nclass DurationParamType(ParamType[int]):\n \"\"\"The duration type converts strings like ``1h30m`` into a number of seconds.\"\"\"\n\n name = \"duration\"\n\n _duration_re = re.compile(\n  r\"^(?:(?P<d>\\d+)d)?(?:(?P<h>\\d+)h)?(?:(?P<m>\\d+)m)?(?:(?P<s>\\d+)s)?$\"\n )\n\n def convert(\n  self, value: t.Any, param: Parameter | None, ctx: Context | None\n ) -> int:\n  if isinstance(value, bool):\n   self.fail(f\"{value!r} is not a valid duration.\", param, ctx)\n  if isinstance(value, int):\n   if value < 0:\n    self.fail(f\"{value!r} is not a valid duration.\", param, ctx)\n   return value\n  if isinstance(value, str):\n   match = self._duration_re.match(value)\n   if match is not None and value:\n    parts = match.groupdict()\n    if any(part is not None for part in parts.values()):\n     total = 0\n     if parts[\"d\"] is not None:\n      total += int(parts[\"d\"]) * 86400\n     if parts[\"h\"] is not None:\n      total += int(parts[\"h\"]) * 3600\n     if parts[\"m\"] is not None:\n      total += int(parts[\"m\"]) * 60\n     if parts[\"s\"] is not None:\n      total += int(parts[\"s\"])\n     return total\n  self.fail(f\"{value!r} is not a valid duration.\", param, ctx)\n\n def __repr__(self) -> str:\n  return \"DURATION\"\n```\n\n```python\nDURATION: t.Final[DurationParamType] = DurationParamType()\n```\n\n## Patch: click/__init__.py\n```python\nfrom .types import DURATION as DURATION\nfrom .types import DurationParamType as DurationParamType\n```"
+}

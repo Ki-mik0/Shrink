@@ -1,0 +1,34 @@
+{
+ "variant": "original+repair",
+ "run": 5,
+ "round": 1,
+ "request": "The code in your answer does not work yet. Fix it.\n\nTest output:\n```\nFAILED audit log records login and login_failed: AssertionError: events: ['register', 'login']\n```\n\nAnswer only with the files you need to change, each in full, in the same format as before. Your previous answer stays applied: the fix goes on top of it.\n",
+ "prompt_sha256": "e4b16ee8fdb9295e",
+ "seconds": 229.3,
+ "finish_reason": "stop",
+ "usage": {
+  "prompt_tokens": 20275,
+  "completion_tokens": 1071,
+  "total_tokens": 21346,
+  "cost": 0,
+  "is_byok": false,
+  "prompt_tokens_details": {
+   "cached_tokens": 13824,
+   "cache_write_tokens": 0,
+   "audio_tokens": 0,
+   "video_tokens": 0
+  },
+  "cost_details": {
+   "upstream_inference_cost": 0,
+   "upstream_inference_prompt_cost": 0,
+   "upstream_inference_completions_cost": 0
+  },
+  "completion_tokens_details": {
+   "reasoning_tokens": 0,
+   "image_tokens": 0,
+   "audio_tokens": 0
+  }
+ },
+ "input_tokens": 19307,
+ "content": "## File: backend/app/routers/auth.py\n```python\n\"\"\"Registration, sign-in and the signed-in user's profile.\n\nEndpoints:\n\n* ``POST /api/auth/register`` - create an account;\n* ``POST /api/auth/login``    - exchange credentials for an access token;\n* ``GET  /api/auth/me``       - the user the bearer token belongs to.\n\nSign-ins and failed sign-ins are written to the audit log. Passwords and\ntokens are never logged.\n\"\"\"\n\nfrom __future__ import annotations\n\nimport re\nimport sqlite3\n\nfrom fastapi import APIRouter, Depends\nfrom pydantic import BaseModel\n\nfrom app.config import Settings, get_settings\nfrom app.db import audit, get_db, utc_now\nfrom app.errors import bad_request, conflict, unauthorized\nfrom app.security import (\n    CurrentUser,\n    create_access_token,\n    get_current_user,\n    hash_password,\n    password_problem,\n    verify_password,\n)\n\nrouter = APIRouter(prefix=\"/api/auth\", tags=[\"auth\"])\n\nUSERNAME_PATTERN = re.compile(r\"^[A-Za-z0-9_-]{3,32}$\")\n\n\nclass Credentials(BaseModel):\n    \"\"\"Body of ``POST /register`` and ``POST /login``.\"\"\"\n\n    username: str\n    password: str\n\n\nclass UserOut(BaseModel):\n    \"\"\"A user as returned by the API.\"\"\"\n\n    id: int\n    username: str\n    created_at: str\n\n\nclass TokenOut(BaseModel):\n    \"\"\"What ``POST /login`` returns.\"\"\"\n\n    access_token: str\n    token_type: str = \"bearer\"\n    expires_in: int\n\n\n@router.post(\"/register\", response_model=UserOut, status_code=201, summary=\"Create an account\")\ndef register(\n    body: Credentials,\n    conn: sqlite3.Connection = Depends(get_db),\n) -> UserOut:\n    \"\"\"Create a user and return it. Does not sign the user in.\"\"\"\n    username = body.username.strip()\n    if not USERNAME_PATTERN.match(username):\n        raise bad_request(\n            \"invalid_username\",\n            \"Username must be 3-32 characters of letters, digits, '_' or '-'.\",\n        )\n    problem = password_problem(body.password)\n    if problem is not None:\n        raise bad_request(\"weak_password\", problem)\n\n    created_at = utc_now()\n    try:\n        cursor = conn.execute(\n            \"INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)\",\n            (username, hash_password(body.password), created_at),\n        )\n    except sqlite3.IntegrityError as exc:\n        raise conflict(\"username_taken\", \"That username is already taken.\") from exc\n\n    user_id = int(cursor.lastrowid)\n    audit(conn, \"register\", user_id=user_id)\n    return UserOut(id=user_id, username=username, created_at=created_at)\n\n\n@router.post(\"/login\", response_model=TokenOut, summary=\"Sign in and get an access token\")\ndef login(\n    body: Credentials,\n    conn: sqlite3.Connection = Depends(get_db),\n    settings: Settings = Depends(get_settings),\n) -> TokenOut:\n    \"\"\"Exchange a username and password for a bearer token.\n\n    An unknown username and a wrong password get the same answer, so the\n    endpoint does not reveal which usernames exist. Both outcomes are written\n    to the audit log before the error is raised, so the failed attempt is\n    recorded even though the request ends in a 401.\n    \"\"\"\n    row = conn.execute(\n        \"SELECT id, username, password_hash FROM users WHERE username = ?\",\n        (body.username.strip(),),\n    ).fetchone()\n    if row is None or not verify_password(body.password, row[\"password_hash\"]):\n        audit(conn, \"login_failed\", user_id=None if row is None else row[\"id\"])\n        # Commit the audit entry now: raising below rolls the request's\n        # transaction back, which would otherwise discard the failed attempt.\n        conn.commit()\n        raise unauthorized(\"invalid_credentials\", \"Wrong username or password.\")\n\n    audit(conn, \"login\", user_id=row[\"id\"])\n    token = create_access_token(row[\"id\"], row[\"username\"], settings)\n    return TokenOut(access_token=token, expires_in=settings.token_ttl)\n\n\n@router.get(\"/me\", response_model=UserOut, summary=\"The signed-in user\")\ndef me(\n    user: CurrentUser = Depends(get_current_user),\n    conn: sqlite3.Connection = Depends(get_db),\n) -> UserOut:\n    \"\"\"Return the profile of the user the bearer token belongs to.\"\"\"\n    row = conn.execute(\n        \"SELECT id, username, created_at FROM users WHERE id = ?\", (user.id,)\n    ).fetchone()\n    if row is None:\n        raise unauthorized(\"invalid_token\", \"Your session is invalid or has expired.\")\n    return UserOut(id=row[\"id\"], username=row[\"username\"], created_at=row[\"created_at\"])\n```"
+}

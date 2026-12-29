@@ -1,0 +1,33 @@
+{
+ "model": "particle-ai/particle-1:free",
+ "variant": "edit",
+ "run": 4,
+ "prompt_sha256": "74f2838f646d7d56",
+ "reasoning": "low",
+ "seconds": 223.6,
+ "finish_reason": "stop",
+ "usage": {
+  "prompt_tokens": 30919,
+  "completion_tokens": 11010,
+  "total_tokens": 41929,
+  "cost": 0,
+  "is_byok": false,
+  "prompt_tokens_details": {
+   "cached_tokens": 30720,
+   "cache_write_tokens": 0,
+   "audio_tokens": 0,
+   "video_tokens": 0
+  },
+  "cost_details": {
+   "upstream_inference_cost": 0,
+   "upstream_inference_prompt_cost": 0,
+   "upstream_inference_completions_cost": 0
+  },
+  "completion_tokens_details": {
+   "reasoning_tokens": 9842,
+   "image_tokens": 0,
+   "audio_tokens": 0
+  }
+ },
+ "content": "## Patch: click/__init__.py\n```python\nfrom .types import DURATION as DURATION\nfrom .types import DurationParamType as DurationParamType\n```\n\n## Patch: click/core.py\n```python\nclass Group:\n def add_command(self, cmd, name=None, aliases=None):\n  name = name or cmd.name\n  if name is None:\n   raise TypeError(\"Command has no name.\")\n  alias_map = self.__dict__.setdefault(\"_command_aliases\", {})\n  if name in self.commands or name in alias_map:\n   raise ValueError(f\"Command name {name!r} is already registered.\")\n  aliases = list(aliases or ())\n  seen = set()\n  for alias in aliases:\n   if alias == name or alias in seen or alias in self.commands or alias in alias_map:\n    raise ValueError(f\"Command alias {alias!r} is already registered.\")\n   seen.add(alias)\n  _check_nested_chain(self, name, cmd, register=True)\n  self.commands[name] = cmd\n  for alias in aliases:\n   alias_map[alias] = name\n\n def _get_command_aliases(self, name):\n  alias_map = self.__dict__.get(\"_command_aliases\", {})\n  return [alias for alias, canonical in alias_map.items() if canonical == name]\n\n def command(self, *args, **kwargs):\n  aliases = kwargs.pop(\"aliases\", None)\n  from .decorators import command as _command\n  def decorator(f):\n   cmd = _command(*args, **kwargs)(f)\n   self.add_command(cmd, aliases=aliases)\n   return cmd\n  if args and callable(args[0]) and not isinstance(args[0], str):\n   return decorator(args[0])\n  return decorator\n\n def group(self, *args, **kwargs):\n  aliases = kwargs.pop(\"aliases\", None)\n  kwargs.setdefault(\"cls\", Group)\n  return self.command(*args, aliases=aliases, **kwargs)\n\n def get_command(self, ctx, cmd_name):\n  rv = self.commands.get(cmd_name)\n  if rv is not None:\n   return rv\n  alias_map = self.__dict__.get(\"_command_aliases\", {})\n  canonical = alias_map.get(cmd_name)\n  if canonical is not None:\n   return self.commands.get(canonical)\n  return None\n\n def format_commands(self, ctx, formatter):\n  entries = []\n  for subcommand in self.list_commands(ctx):\n   cmd = self.get_command(ctx, subcommand)\n   if cmd is None or cmd.hidden:\n    continue\n   aliases = self._get_command_aliases(subcommand)\n   label = subcommand\n   if aliases:\n    label = f\"{subcommand} ({', '.join(aliases)})\"\n   entries.append((label, cmd))\n  if entries:\n   limit = formatter.width - 6 - max(len(label) for label, _ in entries)\n   rows = [(label, cmd.get_short_help_str(limit)) for label, cmd in entries]\n   with formatter.section(_(\"Commands\")):\n    formatter.write_dl(rows)\n\n def resolve_command(self, ctx, args):\n  cmd_name = make_str(args[0])\n  original_cmd_name = cmd_name\n  cmd = self.get_command(ctx, cmd_name)\n  if cmd is None and ctx.token_normalize_func is not None:\n   cmd_name = ctx.token_normalize_func(cmd_name)\n   cmd = self.get_command(ctx, cmd_name)\n  if cmd is None and not ctx.resilient_parsing:\n   if _split_opt(cmd_name)[0]:\n    self.parse_args(ctx, args)\n   ctx.fail(_(\"No such command {name!r}.\").format(name=original_cmd_name))\n  if cmd is not None:\n   alias_map = self.__dict__.get(\"_command_aliases\", {})\n   if cmd_name not in self.commands:\n    cmd_name = alias_map.get(cmd_name, cmd_name)\n  return cmd_name if cmd else None, cmd, args[1:]\n```\n\n## Patch: click/types.py\n```python\nimport re\n\nclass DurationParamType(ParamType[int]):\n name = \"duration\"\n\n def get_metavar(self, param, ctx):\n  return \"DURATION\"\n\n def convert(self, value, param, ctx):\n  if isinstance(value, int) and not isinstance(value, bool):\n   if value < 0:\n    self.fail(f\"{value!r} is not a valid duration.\", param, ctx)\n   return value\n  if not isinstance(value, str):\n   self.fail(f\"{value!r} is not a valid duration.\", param, ctx)\n  if value.isdigit():\n   return int(value)\n  m = re.fullmatch(r\"(?:(\\d+)d)?(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?\", value)\n  if not m or not any(m.groups()):\n   self.fail(f\"{value!r} is not a valid duration.\", param, ctx)\n  d, h, mi, s = (int(x) if x else 0 for x in m.groups())\n  return d * 86400 + h * 3600 + mi * 60 + s\n\nDURATION: t.Final[DurationParamType] = DurationParamType()\n```"
+}
