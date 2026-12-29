@@ -1,8 +1,8 @@
 """Files shrink downloads once, on request (``shrink --download translate``).
 
 Every file comes from a pinned URL (a fixed Hugging Face revision, the official
-fastText release) and is checked against a known size and, for large files, a
-SHA-256 digest before it is used. Downloads go to a ``.part`` file first, so an
+fastText release) and is checked against a known size and SHA-256 digest before
+it is used. Downloads go to a ``.part`` file first, so an
 interrupted download never leaves a half file behind that looks complete.
 """
 
@@ -28,12 +28,22 @@ class RemoteFile:
     url: str
     name: str
     size: int
-    sha256: str | None = None  # small text files are checked by size only
+    sha256: str
 
 
 TRANSLATE_FILES = (
-    RemoteFile(f"{_HF}/config.json", f"{NLLB_DIR}/config.json", 159),
-    RemoteFile(f"{_HF}/shared_vocabulary.txt", f"{NLLB_DIR}/shared_vocabulary.txt", 2_568_098),
+    RemoteFile(
+        f"{_HF}/config.json",
+        f"{NLLB_DIR}/config.json",
+        159,
+        "0c2f6fa2057c7264d052fb4a62ba3476eeae70487acddfa8e779a53a00cbf44c",
+    ),
+    RemoteFile(
+        f"{_HF}/shared_vocabulary.txt",
+        f"{NLLB_DIR}/shared_vocabulary.txt",
+        2_568_098,
+        "a132a83330f45514c2476eb81d1d69b3c41762264d16ce0a7ea982e5d6c728e5",
+    ),
     RemoteFile(
         f"{_HF}/sentencepiece.bpe.model",
         f"{NLLB_DIR}/sentencepiece.bpe.model",
@@ -50,6 +60,7 @@ TRANSLATE_FILES = (
         "https://dl.fbaipublicfiles.com/fasttext/supervised-models/lid.176.ftz",
         "lid.176.ftz",
         938_013,
+        "8f3472cfe8738a7b6099e8e999c3cbfae0dcd15696aac7d7738a8039db603e83",
     ),
 )
 
@@ -93,8 +104,10 @@ def fetch(remote: RemoteFile, folder: Path, progress: Progress = _say) -> Path:
         done, step = 0, max(remote.size // 10, 1)
         shown = 0
         while chunk := response.read(1 << 20):
-            out.write(chunk)
             done += len(chunk)
+            if done > remote.size:
+                break  # not the pinned file: the check below says so
+            out.write(chunk)
             if remote.size > 10_000_000 and done - shown >= step:
                 shown = done
                 progress(f"{remote.name}: {done * 100 // remote.size}%")
@@ -109,8 +122,6 @@ def fetch(remote: RemoteFile, folder: Path, progress: Progress = _say) -> Path:
 def _verified(path: Path, remote: RemoteFile) -> bool:
     if path.stat().st_size != remote.size:
         return False
-    if remote.sha256 is None:
-        return True
     digest = hashlib.sha256()
     with path.open("rb") as stream:
         while chunk := stream.read(1 << 20):

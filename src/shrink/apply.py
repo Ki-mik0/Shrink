@@ -21,13 +21,16 @@ the model never saw that code, so its version is a guess.
 
 from __future__ import annotations
 
+import ast
+import contextlib
 import difflib
+import os
 import re
 import shutil
 import sys
 import uuid
-from collections.abc import Callable, Mapping
-from dataclasses import dataclass, field
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, TextIO
 
@@ -38,7 +41,8 @@ from shrink.restore import (
     Report,
     Restored,
     RestoreError,
-    insert_fragment,
+    add_lines,
+    function_spans,
     is_fragment,
     restore,
 )
@@ -54,8 +58,36 @@ _FENCE = re.compile(r"(`{3,}(?=[^`]*$)|~{3,})(.*)$")
 # Code that a block cut short by a fence of its own would leave unparsable,
 # so blocks after the first are only examples.
 _PARSED = ("python", "js")
-# "```html<!doctype html>": models sometimes glue the first line to the fence.
-_GLUED = re.compile(r"(?m)^(`{3,})(html|javascript|js|jsx|python|py|css)(?=[^\s`\w+-])")
+# "```html<!doctype html>": models sometimes glue the first line to the fence. Only
+# where code can start: "js:app.js" and "js{1,3}" are the info string of a fence.
+_GLUED = re.compile(r"""(html|javascript|js|jsx|python|py|css)(?=<|//|/\*|#|"|'|@)(.+)$""")
+# Info strings of blocks that can hold the code of a file of each kind.
+_LANGUAGES = {
+    "python": ("", "python", "py", "python3"),
+    "js": ("", "js", "javascript", "jsx", "mjs", "node", "ts", "typescript"),
+    "html": ("", "html"),
+    "css": ("", "css"),
+}
+_JS_DEFINITION = re.compile(r"(import|export|function|async|class|const|let|var|//|/\*)")
+_DEFINITIONS = (
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.ClassDef,
+    ast.Import,
+    ast.ImportFrom,
+    ast.Assign,
+    ast.AnnAssign,
+)
+# How prose introduces code that is not part of the change.
+_EXAMPLE = re.compile(
+    r"^\W*(example|usage)\b|\b(example|usage)( usage)?\s*:?\s*$|\b(example|usage) of\b"
+    r"|\bfor (instance|example)\b|\bhow to (use|call|run)\b|\be\.g\.|приклад",
+    re.I,
+)
+_TRIAL = re.compile(
+    r"\b(run|try|test) (it|this)\b|\byou can (run|test|try|call)\b|запуст",
+    re.I,
+)
 
 
 @dataclass(frozen=True)
@@ -63,6 +95,7 @@ class Section:
     path: str
     content: str
     partial: bool = False  # "## Patch:"
+    trusted: bool = False  # a fix of failing tests: the model was shown the code
 
 
 def normalize_path(path: str) -> str:
@@ -77,11 +110,12 @@ class _Part:
     kind: str  # "File" or "Patch"
     path: str
     blocks: list[str] = field(default_factory=list)
-    openers: list[tuple[str, str]] = field(default_factory=list)  # (fence, language)
+    # (fence, language, the prose between it and the block before)
+    openers: list[tuple[str, str, str]] = field(default_factory=list)
     problem: str | None = None
 
 
-def _parts(text: str) -> tuple[list[_Part], list[str]]:
+def _parts(text: str) -> tuple[list[_Part], list[str]]:  # noqa: PLR0912 - one scan
     """The headings of an answer with their code blocks, and the headings that were
     swallowed by a block no file owns. Line by line, so that a heading quoted inside
     a file's block is part of that file."""
@@ -91,14 +125,17 @@ def _parts(text: str) -> tuple[list[_Part], list[str]]:
     fence = ""  # what opened the block we are in
     language = ""
     block: list[str] = []
+    prose: list[str] = []  # non-blank lines outside blocks since the last one
+    before = ""  # the prose in front of the open block
     for line in text.split("\n"):
         found = _FENCE.match(line.rstrip())
         if fence:
             if found and found.group(1).startswith(fence) and not found.group(2).strip():
                 if part is not None:
                     part.blocks.append("".join(f"{row}\n" for row in block))
-                    part.openers.append((fence, language))
+                    part.openers.append((fence, language, before))
                 fence = ""
+                prose = []
                 continue
             if found and found.group(1) == fence and part is not None:
                 part.problem = (
@@ -113,9 +150,15 @@ def _parts(text: str) -> tuple[list[_Part], list[str]]:
         elif found and (found.group(1)[0] == "`" or (part is not None and not part.blocks)):
             # tildes in prose underline a title; they open only a file's block
             fence, language, block = found.group(1), found.group(2).strip(), []
+            before = " ".join(prose)
+            if glued := _GLUED.match(language):
+                language, block = glued.group(1), [glued.group(2)]
         elif heading := _HEADING.match(line):
             part = _Part(heading.group(1), normalize_path(heading.group(2).strip().strip("`")))
             parts.append(part)
+            prose = []
+        elif line.strip():
+            prose.append(line.strip())
     if fence and part is not None:
         part.problem = "the code block is not closed (was the answer cut off?)"
     for part in parts:
@@ -137,14 +180,69 @@ def _may_be_cut(part: _Part) -> bool:
         return False
     if indent.kind_of(part.path) in _PARSED:
         return False
-    return any(not language for _, language in part.openers[1:])
+    return any(not language for _, language, _ in part.openers[1:])
+
+
+def _patch_blocks(part: _Part) -> list[str]:
+    """The code blocks of a ``## Patch:`` section that are meant for the file."""
+    kind = indent.kind_of(part.path)
+    kept = []
+    for number, (block, (_, language, prose)) in enumerate(
+        zip(part.blocks, part.openers, strict=True)
+    ):
+        if number and not _continues(part.path, kind, block, language, prose):
+            messages.warn(
+                f"{part.path}: a code block after the patch looks like an example, not applied"
+            )
+            continue
+        kept.append(block)
+    return kept
+
+
+def _continues(  # noqa: PLR0911 - one rule each
+    path: str, kind: str | None, block: str, language: str, prose: str
+) -> bool:
+    """Whether a later block belongs to the patch: in the file's language and not
+    introduced or written as an example of using it."""
+    allowed = _LANGUAGES.get(kind or "")
+    name = re.split(r"[:{]", language, maxsplit=1)[0].strip().lower()
+    if allowed is not None and name not in allowed:
+        return False
+    if not prose or is_fragment(block, path):
+        return True
+    if kind == "python":
+        try:
+            tree = ast.parse(block)
+        except SyntaxError:
+            return False
+        if all(isinstance(stmt, _DEFINITIONS) for stmt in tree.body):
+            return True
+        if any(_is_trial(stmt) for stmt in tree.body):
+            return False
+    elif kind == "js":
+        code = [line for line in block.splitlines() if line.strip() and line[0] not in " \t})]"]
+        if all(_JS_DEFINITION.match(line) for line in code):
+            return True
+        if any(line.startswith(("console.", "assert", "expect(")) for line in code):
+            return False
+    return not (_EXAMPLE.search(prose) or _TRIAL.search(prose))
+
+
+def _is_trial(stmt: ast.stmt) -> bool:
+    """A top-level ``print(...)`` or ``assert``."""
+    if isinstance(stmt, ast.Assert):
+        return True
+    call = stmt.value if isinstance(stmt, ast.Expr) else None
+    return (
+        isinstance(call, ast.Call) and isinstance(call.func, ast.Name) and call.func.id == "print"
+    )
 
 
 def parse_sections(text: str) -> tuple[list[Section], list[str]]:
     """Every section that can be trusted, and what is wrong with the others."""
     text = text.removeprefix(BOM).replace("\r\n", "\n")
     found: list[Section] = []
-    parts, lost = _parts(_GLUED.sub(r"\1\2\n", text))
+    parts, lost = _parts(text)
     problems = [
         f"{path}: its heading is inside a code block, so it was not read (a stray fence, "
         "or the whole answer wrapped in one?)"
@@ -156,7 +254,7 @@ def parse_sections(text: str) -> tuple[list[Section], list[str]]:
         elif part.kind == "File":
             found.append(Section(part.path, part.blocks[0]))
         else:
-            found += [Section(part.path, block, partial=True) for block in part.blocks]
+            found += [Section(part.path, block, partial=True) for block in _patch_blocks(part)]
     return found, problems
 
 
@@ -175,11 +273,38 @@ def answer_files(text: str) -> list[tuple[str, str]]:
 def context_files(text: str) -> dict[str, str]:
     """``{path: text}`` of the packed context shrink wrote for the model."""
     text = text.removeprefix(BOM).replace("\r\n", "\n")
-    lines = _without_trailer(text.splitlines(keepends=True))
-    docs = make_splitter(AUTO, None).split(lines)
-    return {
-        normalize_path(doc.path): doc.text.removeprefix(BOM) for doc in docs if doc.path is not None
-    }
+    lines = text.splitlines(keepends=True)
+    found = _split_context(lines)
+    if not found:  # a task or a note stands before the first files-to-prompt file
+        for start in range(1, len(lines) - 1):
+            path = lines[start].rstrip("\n")
+            if lines[start + 1].rstrip("\n") == "---" and _looks_like_path(path):
+                return _split_context(lines[start:])
+    return found
+
+
+def _split_context(lines: list[str]) -> dict[str, str]:
+    docs = make_splitter(AUTO, None).split(_without_trailer(lines))
+    found: dict[str, str] = {}
+    texts: dict[str, str] = {}  # by the path as the file system compares it
+    for doc in docs:
+        if doc.path is None:
+            continue
+        path, text = normalize_path(doc.path), doc.text.removeprefix(BOM)
+        found.setdefault(path, text)
+        if texts.setdefault(os.path.normcase(path), text) != text:
+            # one file's lines imitate another's header: which one the model saw is unknown
+            raise ValueError(f"{path} appears twice, with different text")
+    return found
+
+
+def _looks_like_path(line: str) -> bool:
+    name = line.replace("\\", "/").rsplit("/", 1)[-1]
+    return (
+        line == line.strip()
+        and ("/" in line or " " not in line)
+        and re.fullmatch(r"[^<>:|?*\"]*\.\w+|Dockerfile|Makefile", name) is not None
+    )
 
 
 def _without_trailer(lines: list[str]) -> list[str]:
@@ -191,6 +316,27 @@ def _without_trailer(lines: list[str]) -> list[str]:
         if lines[index].rstrip("\n") == "---":
             return lines[: index + 1]
     return lines
+
+
+def _still_old(previous: str, merged: str, path: str, names: list[str]) -> list[str]:
+    """Of the functions whose new body was rejected, those a later fix did not rewrite."""
+    if indent.kind_of(path) != "python":
+        return names
+    try:
+        before, after = function_spans(previous), function_spans(merged)
+    except (SyntaxError, ValueError):
+        return names
+
+    def code(text: str, span: tuple[int, int]) -> list[str]:
+        return text.split("\n")[span[0] - 1 : span[1]]
+
+    return [
+        name
+        for name in names
+        if name not in before
+        or name not in after
+        or code(previous, before[name]) == code(merged, after[name])
+    ]
 
 
 def merge_sections(
@@ -213,13 +359,13 @@ def merge_sections(
             base = earlier.text if earlier is not None else read(path)
             content = section.content
             if section.partial and base is not None and is_fragment(content, path):
-                content = insert_fragment(base, content)
+                content = add_lines(base, content, path)
             result = restore(
                 base,
                 content,
                 path,
                 partial=section.partial,
-                shown=None if shown is None else shown.get(path),
+                shown=None if shown is None or section.trusted else shown.get(path),
             )
         except (OSError, UnicodeDecodeError) as exc:
             errors[path] = f"cannot read the current file: {exc}"
@@ -227,24 +373,50 @@ def merge_sections(
         except RestoreError as exc:
             errors[path] = str(exc)
             continue
+        except SyntaxError as exc:  # mixed tabs and spaces
+            errors[path] = f"the answer is not valid Python: {exc.msg}"
+            continue
         if earlier is not None:
-            result.report.reverted[:0] = earlier.report.reverted
+            old = earlier.report.reverted
+            if section.trusted:
+                old = _still_old(earlier.text, result.text, path, old)
+            result.report.reverted[:0] = old
         done[path] = result
-        errors.pop(path, None)
+        if not section.partial:  # a whole file replaces what failed before it
+            errors.pop(path, None)
     return done, errors
+
+
+# code points HFS+ ignores in a file name, as git's core.protectHFS does
+_HFS_IGNORED = dict.fromkeys(
+    (*range(0x200C, 0x2010), *range(0x202A, 0x202F), *range(0x206A, 0x2070), 0xFEFF)
+)
 
 
 def _is_git(name: str) -> bool:
     """``.git`` as Windows and macOS would read it: any case, trailing dots and
     spaces ignored, or its 8.3 short name."""
-    name = name.rstrip(". ").lower()
+    name = name.translate(_HFS_IGNORED).rstrip(". ").lower()
     return name == ".git" or re.fullmatch(r"git~\d+", name) is not None
+
+
+# names Windows keeps for devices: writing one fails half way
+_DEVICES = frozenset(
+    {"con", "prn", "aux", "nul", *(f"{p}{n}" for p in ("com", "lpt") for n in range(1, 10))}
+)
 
 
 def safe_target(root: Path, path: str) -> Path | None:
     """The file ``path`` names under ``root``, or ``None`` if it would leave it or
     reach into ``.git`` (a hook written there runs at the next commit)."""
-    if not path or path.startswith("/") or ":" in path or ".." in path.split("/"):
+    parts = path.split("/")
+    # a control character is no part of a real file name, and it can hide one
+    control = any(ord(char) < 32 or 127 <= ord(char) < 160 for char in path)
+    if not path or path.startswith("/") or ":" in path or ".." in parts or control:
+        return None
+    if any(part != "." and part.endswith((".", " ")) for part in parts):
+        return None  # Windows would drop the dot or space and write another file
+    if any(part.lower() in _DEVICES for part in parts):
         return None
     target = (root / path).resolve()
     try:
@@ -254,6 +426,23 @@ def safe_target(root: Path, path: str) -> Path | None:
     if any(_is_git(part) for part in (*path.split("/"), *inside.parts)):
         return None
     return target
+
+
+# settings that make an editor, an agent or git run a command without being asked to
+_RUN_BY_TOOLS = frozenset(
+    {".claude", ".vscode", ".cursor", ".qwen", ".gemini", ".codex", ".opencode", ".crush",
+     ".windsurf", ".continue", ".roo", ".cline", ".idea", ".zed", ".husky", ".githooks",
+     ".mcp.json", ".envrc", ".pre-commit-config.yaml", "opencode.json", "opencode.jsonc",
+     "crush.json", ".crush.json"}
+)  # fmt: skip
+
+
+def _is_settings(root: Path, path: str) -> bool:
+    target = safe_target(root, path)
+    inside = () if target is None else target.relative_to(root.resolve()).parts
+    return any(
+        part.rstrip(". ").casefold() in _RUN_BY_TOOLS for part in (*path.split("/"), *inside)
+    )
 
 
 @dataclass(frozen=True)
@@ -293,6 +482,8 @@ def _write(files: list[tuple[Path, bytes]]) -> None:
             temporary.replace(target)
     finally:
         for temporary, _ in staged:
+            with contextlib.suppress(OSError):
+                temporary.chmod(0o666)  # it took the mode of a read-only target
             temporary.unlink(missing_ok=True)
 
 
@@ -314,14 +505,72 @@ def _commit(changes: list[tuple[Path, bytes]], errors: list[str], keep_going: bo
 
 
 def _print_diff(out: TextIO, path: str, old: str, new: str) -> None:
-    out.writelines(
-        difflib.unified_diff(
-            old.splitlines(keepends=True),
-            new.splitlines(keepends=True),
-            f"a/{path}",
-            f"b/{path}",
-        )
+    lines = difflib.unified_diff(
+        old.splitlines(keepends=True),
+        new.splitlines(keepends=True),
+        f"a/{path}",
+        f"b/{path}",
     )
+    if out.isatty():  # the review must show what would be written, control characters too
+        lines = (messages.visible(line.removesuffix("\n")) + "\n" for line in lines)
+    out.writelines(lines)
+
+
+def _sections_of(answers: list[str], *, tested: bool) -> tuple[list[Section], list[str]]:
+    """The sections and problems of every answer, in order. With ``tested`` (the
+    project's tests gate the result) the patches of later answers may change any
+    function: the fix request showed the model the code the tests point at."""
+    found: list[Section] = []
+    errors: list[str] = []
+    for number, answer in enumerate(answers):
+        sections, problems = parse_sections(answer)
+        if number and tested:
+            sections = [replace(s, trusted=s.partial) for s in sections]
+        found += sections
+        errors += problems
+    return found, errors
+
+
+def _as_shown(section: Section, root: Path, shown: Mapping[str, str]) -> Section:
+    """``section`` under the name the context gives its file: another spelling of it
+    (``App.py`` for ``app.py`` on Windows) is the same file the model saw."""
+    target = safe_target(root, section.path)
+    if section.path in shown or target is None or not target.is_file():
+        return section
+    for path in shown:
+        other = safe_target(root, path)
+        if other is not None and other.is_file() and other.samefile(target):
+            return replace(section, path=path)
+    return section
+
+
+def _inside(
+    found: list[Section],
+    root: Path,
+    shown: Mapping[str, str] | None,
+    errors: list[str],
+    settings: bool = True,
+) -> list[Section]:
+    """The sections that may be merged: inside the repository and, with a context,
+    for a file the model saw. ``settings``: those of tools and editors too."""
+    sections = []
+    for section in found:
+        if shown is not None:
+            section = _as_shown(section, root, shown)  # noqa: PLW2901 - the same section
+        if safe_target(root, section.path) is None:
+            errors.append(f"{section.path}: outside the repository or inside .git, skipped")
+        elif not settings and _is_settings(root, section.path):
+            errors.append(
+                f"{section.path}: settings that let a tool run commands, skipped "
+                "(--allow-settings writes them)"
+            )
+        elif shown is not None and section.path not in shown and (root / section.path).is_file():
+            _unguarded(section, errors)
+            if section.partial:
+                sections.append(section)
+        else:
+            sections.append(section)
+    return sections
 
 
 def apply_answer(
@@ -333,22 +582,28 @@ def apply_answer(
     context: str | None = None,
     keep_going: bool = False,
     check: Callable[[list[tuple[Path, bytes]]], bool] | None = None,
+    fixes: Sequence[str] = (),
+    shown: Mapping[str, str] | None = None,
+    trust_fixes: bool = True,
+    settings: bool = True,
 ) -> tuple[list[Report], list[str]]:
     """Restore and write every file of an answer; returns the reports and the errors.
     With an error nothing is written, unless ``keep_going``. ``check`` gets the
-    merged files before they are written; if it returns False nothing is written."""
-    found, errors = parse_sections(text)
-    shown = None if context is None else context_files(context)
-    sections = []
-    for section in found:
-        if safe_target(root, section.path) is None:
-            errors.append(f"{section.path}: outside the repository or inside .git, skipped")
-        elif shown is not None and section.path not in shown and (root / section.path).is_file():
-            _unguarded(section, errors)
-            if section.partial:
-                sections.append(section)
-        else:
-            sections.append(section)
+    merged files before they are written; if it returns False nothing is written.
+    ``fixes`` are later answers, applied on top of ``text`` in order. ``shown``
+    is what the model saw, by path, for a caller that has it without ``context``;
+    with ``trust_fixes=False`` such a caller says itself what a fix may change."""
+    found, errors = _sections_of([text, *fixes], tested=check is not None and trust_fixes)
+    if context is not None:
+        try:
+            shown = context_files(context)
+        except ValueError as exc:
+            errors.append(f"--context: {exc}; nothing written")
+            return [], errors
+    if context is not None and not shown:
+        errors.append("--context: no files found in it (is it the text shrink printed?)")
+        return [], errors
+    sections = _inside(found, root, shown, errors, settings)
     originals: dict[str, _File] = {}
 
     def read(path: str) -> str | None:
@@ -417,7 +672,7 @@ def _unguarded(section: Section, errors: list[str]) -> None:
 
 
 @click.command(context_settings={"help_option_names": ["-h", "--help"]})
-@click.argument("answer", type=click.File("rb"), default="-")
+@click.argument("answers", type=click.File("rb"), nargs=-1, metavar="[ANSWER]...")
 @click.option(
     "--root",
     type=click.Path(file_okay=False, path_type=Path),
@@ -445,14 +700,21 @@ def _unguarded(section: Section, errors: list[str]) -> None:
     help="Run CMD (your tests) in --root with the merged files in place first; if it "
     "fails, put everything back, write nothing and print a fix request for the model.",
 )
+@click.option(
+    "--allow-settings",
+    is_flag=True,
+    help="Also write settings that editors, agents and git hooks run commands from "
+    "(.claude/, .vscode/, .husky/, .mcp.json, ...).",
+)
 def command(  # noqa: PLR0917 - one parameter per Click option
-    answer: BinaryIO,
+    answers: tuple[BinaryIO, ...],
     root: Path,
     context: BinaryIO | None,
     dry_run: bool,
     diff: bool,
     keep_going: bool,
     check_command: str | None,
+    allow_settings: bool,
 ) -> int:
     """Write the files of a model's answer, filling in what it left out.
 
@@ -460,19 +722,32 @@ def command(  # noqa: PLR0917 - one parameter per Click option
     (default: stdin). Patches, stub bodies (`...`, `{/* ... */}`), `...` gaps and
     compact indentation (`shrink --patch --dedent`) are merged with the files
     under --root. Patches are merged into Python, JavaScript, HTML and CSS only.
-    If any file cannot be merged, nothing is written.
+    If any file cannot be merged, nothing is written. Several answers are applied
+    in order, a fix of the tests' failures after the first answer.
     """
-    text = decode_text(answer.read())
-    failure: list[str] = []
+    if check_command is not None:
+        from shrink.check import command_problem
+
+        problem = command_problem(check_command)
+        if problem:
+            raise click.UsageError(f"--check: {problem}")
+    texts = [decode_text(handle.read()) for handle in answers]
+    if not texts:
+        texts = [decode_text(sys.stdin.buffer.read())]
+    text, *fixes = texts
+    failure: list[tuple[str, list[tuple[Path, bytes]]]] = []
 
     def check(changes: list[tuple[Path, bytes]]) -> bool:
         from shrink.check import run_with_changes
+        from shrink.packing import redacted
 
         assert check_command is not None
         messages.info(f"--check: running {check_command!r} with the merged files ...")
-        result = run_with_changes(root, changes, check_command)
+        result = run_with_changes(root, changes, check_command, redact=redacted)
+        if result.busy:  # not a failure of the answer
+            raise click.ClickException(f"--check: nothing written: {result.output}")
         if not result.passed:
-            failure.append(result.output)
+            failure.append((result.output, changes))
         else:
             messages.info("--check: passed")
         return result.passed
@@ -485,17 +760,23 @@ def command(  # noqa: PLR0917 - one parameter per Click option
         context=None if context is None else decode_text(context.read()),
         keep_going=keep_going,
         check=None if check_command is None else check,
+        fixes=fixes,
+        settings=allow_settings,
     )
     if failure:
         from shrink.check import fix_request
+        from shrink.packing import redacted
 
         assert check_command is not None
-        sys.stdout.write(fix_request(check_command, failure[0]))
+        output, changes = failure[0]
+        unseen = [(r.path, name) for r in reports for name in r.reverted]
+        sys.stdout.write(redacted(fix_request(check_command, output, root, changes, kept=unseen)))
+        messages.info("save the model's fix and run `shrink apply` with every answer in order")
     reverted = [f"{r.path}:{name}" for r in reports for name in r.reverted]
     if reverted:
         messages.warn(
-            f"the model never saw the code of {', '.join(reverted)}, so its version was "
-            "not used; if the task needs them changed, compress with --keep and ask again"
+            f"the model never saw the code of {', '.join(reverted)}, so its body was not "
+            "used; if the task needs them changed, compress with --keep and ask again"
         )
     for error in errors:
         messages.error(error)

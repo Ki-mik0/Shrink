@@ -232,8 +232,10 @@ def test_js_partial_answer_adds_an_export() -> None:
 
 
 def test_js_unknown_stub_and_unreadable_answer() -> None:
-    result = restore(JS, "function nothing() {/* ... */}\n", "api.js")
+    result = restore(JS, "function nothing() {/* ... */}\n", "api.js", partial=True)
     assert result.report.unresolved == ["nothing"]
+    with pytest.raises(RestoreError, match="stub"):  # the whole file: its code would go
+        restore(JS, "function nothing() {/* ... */}\n", "api.js")
     with pytest.raises(RestoreError):
         restore(JS, "const s = 'unterminated\n", "api.js")
 
@@ -477,12 +479,12 @@ def test_functions_with_one_name_get_their_own_bodies() -> None:
     assert result.report.unresolved == []
 
 
-def test_twins_that_cannot_be_told_apart_are_left_as_stubs() -> None:
+def test_twins_that_cannot_be_told_apart_are_not_written_as_stubs() -> None:
     original = "items.map((x) => { return 1; });\nitems.map((x) => { return 2; });\n"
     answer = "items.map((x) => {/* ... */});\n"
-    result = restore(original, answer, "a.js")
-    assert "return" not in result.text
-    assert len(result.report.unresolved) == 1
+    with pytest.raises(RestoreError, match="stub"):
+        restore(original, answer, "a.js")
+    assert len(restore(None, answer, "a.js").report.unresolved) <= 1
 
 
 def test_invented_bodies_are_rejected_for_the_right_twin() -> None:

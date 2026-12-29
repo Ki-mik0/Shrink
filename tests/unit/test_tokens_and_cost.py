@@ -95,7 +95,7 @@ def test_counter_without_tiktoken_suggests_the_extra(monkeypatch: pytest.MonkeyP
     counter = make_counter()
     assert isinstance(counter, ApproxCounter)
     assert counter.hint is not None
-    assert "shrink[tokens]" in counter.hint
+    assert ".[tokens]" in counter.hint and "llm-shrink" not in counter.hint
 
 
 def test_download_then_count_offline_from_the_shrink_cache(

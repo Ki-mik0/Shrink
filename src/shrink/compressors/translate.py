@@ -51,7 +51,7 @@ and identifiers are protected. A unit is translated only if every sentence came
 back complete (markers, numbers, length, negations) and it costs fewer tokens;
 otherwise the original stays. A note after the output says it was translated.
 
-Needs `pip install 'llm-shrink[translate]'` and, once, `shrink --download
+Needs `pip install -e ".[translate]"` in the shrink folder and, once, `shrink --download
 translate` (about 630 MB). The NLLB weights are licensed CC-BY-NC-4.0
 (non-commercial)."""
 
@@ -192,7 +192,7 @@ class NllbBackend:
             import sentencepiece
         except ImportError as exc:
             raise TranslatorUnavailableError(
-                "translation needs: pip install 'llm-shrink[translate]'"
+                'translation needs: pip install -e ".[translate]" in the shrink folder'
             ) from exc
         from shrink.models import NLLB_DIR, translate_ready
 

@@ -37,7 +37,8 @@ _MAX_PASSES = 8
 
 _ANSI = re.compile(
     r"\x1b\[[0-?]*[ -/]*[@-~]"  # CSI: colours, cursor movement
-    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"  # OSC: titles, hyperlinks
+    # OSC: titles and hyperlinks only, never a line break and what follows it
+    r"|\x1b\](?:[0-2]|8);[^\x07\x1b\r\n]*(?:\x07|\x1b\\)"
     r"|\x1b[@-Z\\-_]"  # other two-byte escapes
 )
 _TIME = r"\d{1,2}:\d{2}:\d{2}(?:[.,]\d+)?"
@@ -121,10 +122,20 @@ def _one_pass(body: str, level: int) -> str:
     return result
 
 
+# what a line that will be redrawn looks like: a share, a count, a bar or a spinner
+_PROGRESS = re.compile(
+    r"\d\s?%|\d+\s?/\s?\d+|[=#>.*\u2588-\u259f\u2501-]{3,}|[\u2800-\u28ff]|[|/\\-]\s*$"
+)
+
+
 def _clean(line: str) -> str:
     line = _ANSI.sub("", line)
-    if "\r" in line:  # a progress bar redrawn in place: only the last state is visible
-        line = line.rsplit("\r", 1)[-1] or line.rstrip("\r").rsplit("\r", 1)[-1]
+    if "\r" in line:
+        # a progress bar redrawn in place: only the last state is visible. Any other
+        # text before a CR stays, on its own line: code can end a line this way
+        *earlier, last = line.rstrip("\r").split("\r")
+        kept = [part.rstrip() for part in earlier if part.strip() and not _PROGRESS.search(part)]
+        line = "\n".join([*kept, last])
     return line.rstrip()
 
 
@@ -209,7 +220,8 @@ def _is_low_level(line: str) -> bool:
     if _LOW_LEVEL.search(line):
         return True
     field = _LEVEL_FIELD.search(line[:_FIELD_WINDOW])
-    return field is not None and not _PROBLEM.search(line[: field.end()])
+    # a problem word anywhere in the line keeps it: the level may be a client's text
+    return field is not None and not _PROBLEM.search(line)
 
 
 def looks_like_log(text: str) -> bool:

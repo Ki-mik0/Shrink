@@ -273,7 +273,7 @@ def test_missing_model_warns_once_and_leaves_text(monkeypatch: pytest.MonkeyPatc
 
 def test_backend_without_packages_explains(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "ctranslate2", None)
-    with pytest.raises(TranslatorUnavailableError, match=r"shrink\[translate\]"):
+    with pytest.raises(TranslatorUnavailableError, match=r"\.\[translate\]"):
         translate_module.NllbBackend(Path("."))
 
 
@@ -327,7 +327,7 @@ def test_download_translate_marks_the_folder_ready(
 ) -> None:
     source = tmp_path / "lid.ftz"
     source.write_bytes(b"lid")
-    monkeypatch.setattr(models, "TRANSLATE_FILES", (remote_for(source, sha=False),))
+    monkeypatch.setattr(models, "TRANSLATE_FILES", (remote_for(source),))
     assert not models.translate_ready()
     folder = models.download_translate(lambda _: None)
     assert models.translate_ready()
@@ -338,6 +338,7 @@ def test_pinned_files_are_complete() -> None:
     names = {remote.name for remote in models.TRANSLATE_FILES}
     assert f"{models.NLLB_DIR}/model.bin" in names
     assert "lid.176.ftz" in names
+    assert all(len(remote.sha256) == 64 for remote in models.TRANSLATE_FILES)
     assert all(
         models.NLLB_REVISION in r.url for r in models.TRANSLATE_FILES if "huggingface" in r.url
     )

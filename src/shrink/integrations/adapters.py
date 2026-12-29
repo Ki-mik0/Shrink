@@ -30,7 +30,9 @@ from typing import Any
 #: rewrite(text, kind, tool_name) -> new text (the same object when unchanged)
 Rewrite = Callable[[str, str, str | None], str]
 
-READ_LIKE = re.compile(r"read|view|open|cat\b|grep|edit|write|notebook|str_replace|patch", re.I)
+READ_LIKE = re.compile(
+    r"read|view|open|cat\b|grep|search_file|replace|edit|write|notebook|patch", re.I
+)
 #: Programs whose output is the content of a file.
 _READERS = frozenset(
     {"cat", "head", "tail", "nl", "less", "more", "bat", "type", "get-content", "gc", "apply_patch"}
