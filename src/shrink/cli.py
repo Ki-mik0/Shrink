@@ -8,10 +8,11 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import importlib
 import os
 import re
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import TYPE_CHECKING
 
 import click
@@ -253,14 +254,20 @@ def _build_compressor(
     keep: set[str] | None = None,
     *,
     named: frozenset[str] = frozenset(),
+    outline: str | None = None,
 ) -> Compressor:
     """``keep``: the --keep names; those found in the input are removed from it.
-    ``named``: the --task names, kept as well but never reported as missing."""
+    ``named``: the --task names, kept as well but never reported as missing.
+    ``outline``: the --edit task; Markdown sections it does not need are cut."""
     compressor = default_registry.create_chain(mode)
     if keep or named:
         from shrink.compressors.keep import KeepCompressor
 
         compressor = KeepCompressor(compressor, frozenset(keep or ()) | named, keep)
+    if outline:
+        from shrink.compressors.outline import OutlineCompressor
+
+        compressor = OutlineCompressor(compressor, outline)
     if not (translator or no_docs or dedent):
         return compressor
     from shrink.compressors.chain import ChainCompressor
@@ -400,6 +407,13 @@ def _build_compressor(
     "level 3, so the model sees how the helpers it should reuse behave.",
 )
 @click.option(
+    "--edit",
+    metavar="TEXT",
+    help="For a task that changes code: the same as -l 3 --task TEXT --brief --dedent "
+    "--patch, and Markdown sections unrelated to the task are cut to their headings. "
+    "Give the model the output, then merge its answer with 'shrink apply --context'.",
+)
+@click.option(
     "--expand",
     type=click.IntRange(min=0),
     metavar="N",
@@ -468,6 +482,7 @@ def cli(  # noqa: PLR0917 - one parameter per Click option
     brief: bool,
     keep: str | None,
     task: str | None,
+    edit: str | None,
     expand: int | None,
     patch: bool,
     lazy: bool,
@@ -488,17 +503,26 @@ def cli(  # noqa: PLR0917 - one parameter per Click option
       files-to-prompt src | shrink -l 3 --query "token counting" --budget 4000
       files-to-prompt src | shrink -l 3 --brief | llm "add a /todos endpoint"
       files-to-prompt src | shrink -l 3 --keep create_app --brief --dedent --patch
+      files-to-prompt src | shrink --edit "add a /todos endpoint" > context.txt
 
     \b
     Other commands:
       shrink wrap claude    run an agent through the compressing proxy
       shrink gain           what shrink wrap has saved so far
       shrink apply ANSWER   merge a model's answer into your files (--patch, --dedent)
+      shrink pack [PATHS]   pack a project's files into one compressed context
+      shrink mcp --root DIR serve a project to Claude Desktop, Cursor or Qwen over MCP
     """
     if download is not None:
         _download(download, encoding)
         return
     parsed_price = _parse_price(price, cache_hit)
+    if edit is not None:
+        brief = dedent = patch = True
+        task = f"{task}\n{edit}" if task else edit
+        source = click.get_current_context().get_parameter_source("level")
+        if source is click.core.ParameterSource.DEFAULT:
+            level = MAX_LEVEL
     depth = _expand_depth(expand, query, keep)
     # without a query or a budget, bodies only disappear at the skeleton level
     seeds = _names(keep) if level == MAX_LEVEL or budget is not None else frozenset()
@@ -513,7 +537,15 @@ def cli(  # noqa: PLR0917 - one parameter per Click option
         from shrink.compressors.keep import SkeletonWatch
 
         watch = SkeletonWatch(
-            _build_compressor(mode, translator, no_docs, dedent, missing, named=task_names(task))
+            _build_compressor(
+                mode,
+                translator,
+                no_docs,
+                dedent,
+                missing,
+                named=task_names(task),
+                outline=task if edit is not None else None,
+            )
         )
         pipeline = Pipeline(
             reader=StdinReader(),
@@ -566,23 +598,34 @@ def _configure_stderr() -> None:
             reconfigure(encoding="utf-8", errors="backslashreplace")
 
 
+_OWN_COMMANDS = {
+    "apply": "shrink.apply",
+    "pack": "shrink.packing",
+    "mcp": "shrink.integrations.mcp_server",
+}
+
+
+def _subcommand(name: str, args: list[str]) -> int:
+    """``shrink NAME ...``, importing only what NAME needs."""
+    if name in _OWN_COMMANDS:
+        runner: Callable[[list[str]], int] = importlib.import_module(_OWN_COMMANDS[name]).run
+        return runner(args)
+    from shrink.integrations.commands import run
+
+    return run(name, args)
+
+
 def main(argv: list[str] | None = None) -> int:
     """Console entry point; returns the process exit code.
 
-    ``shrink wrap ...``, ``shrink gain`` and ``shrink apply`` are separate commands;
+    ``shrink wrap ...``, ``gain``, ``apply``, ``pack`` and ``mcp`` are separate commands;
     everything else is the filter (it takes no positional arguments, so they never
     clash).
     """
     _configure_stderr()
     args = sys.argv[1:] if argv is None else argv
-    if args and args[0] == "apply":
-        from shrink.apply import run as run_apply
-
-        return run_apply(args[1:])
-    if args and args[0] in SUBCOMMANDS:
-        from shrink.integrations.commands import run
-
-        return run(args[0], args[1:])
+    if args and args[0] in (*_OWN_COMMANDS, *SUBCOMMANDS):
+        return _subcommand(args[0], args[1:])
     try:
         result = cli.main(args=args, prog_name="shrink", standalone_mode=False)
     except (KeyboardInterrupt, click.exceptions.Abort):
