@@ -53,10 +53,17 @@ _JS_PRAGMA = re.compile(
     r"@vite-ignore|webpack|@license|@preserve))"
 )
 _SPACE = " \t\f\v" + chr(0xA0) + chr(0xFEFF)  # no-break space, BOM
-_HTML_RAW = re.compile(r"(<(pre|textarea)\b.*?</\2\s*>)", re.I | re.S)
+# ``<pre>`` and ``<textarea>`` keep their text; one written inside a script, a
+# style or a comment is only text there, which the first alternative takes
+_HTML_RAW = re.compile(
+    r"(<script\b.*?</script\s*>|<style\b.*?</style\s*>|<!--.*?-->)"
+    r"|(<(pre|textarea)\b.*?</\3\s*>)",
+    re.I | re.S,
+)
 _HTML_SCRIPT = re.compile(r"(<script\b([^>]*)>)(.*?)(</script\s*>)", re.I | re.S)
 _HTML_STYLE = re.compile(r"(<style\b[^>]*>)(.*?)(</style\s*>)", re.I | re.S)
 _HTML_COMMENT = re.compile(r"<!--(?!\[if).*?-->", re.S)
+_OTHER_BREAKS = re.compile("\r(?!$)|[\u2028\u2029]")
 _SCRIPT_TYPES = ("", "module", "text/javascript", "application/javascript")
 
 
@@ -132,7 +139,11 @@ def _comment_or_literal(src: str, i: int, toks: list[Tok]) -> tuple[Tok, int] | 
         raise JsxError("JSX is not supported")
     if src.startswith("//", i):
         j = _line_end(src, i)
+        if _OTHER_BREAKS.search(src, i, j):  # it would end the comment before "\n"
+            raise LexError("a comment holds a line break other than LF or CRLF")
         return Tok("line_comment", src[i:j]), j
+    if src.startswith("<!--", i) or (src.startswith("-->", i) and _first_on_line(src, i)):
+        raise LexError("HTML-like comments are not supported")
     if src.startswith("/*", i):
         j = src.find("*/", i + 2)
         if j < 0:
@@ -148,6 +159,10 @@ def _comment_or_literal(src: str, i: int, toks: list[Tok]) -> tuple[Tok, int] | 
         j = _scan_regex(src, i)
         return Tok("regex", src[i:j]), j
     return None
+
+
+def _first_on_line(src: str, i: int) -> bool:
+    return not src[src.rfind("\n", 0, i) + 1 : i].strip()
 
 
 def _scan_string(src: str, i: int, quote: str) -> int:
@@ -182,27 +197,14 @@ def _scan_template(src: str, i: int) -> int:
 
 def _scan_template_expression(src: str, j: int) -> int:
     depth = 1
+    toks: list[Tok] = []
     while j < len(src):
-        ch = src[j]
-        if ch in "'\"":
-            j = _scan_string(src, j, ch)
-        elif ch == "`":
-            j = _scan_template(src, j)
-        elif src.startswith("/*", j):
-            end = src.find("*/", j + 2)
-            if end < 0:
-                raise LexError("unterminated comment")
-            j = end + 2
-        elif ch == "{":
-            depth += 1
-            j += 1
-        elif ch == "}":
-            depth -= 1
-            j += 1
+        tok, j = _next_token(src, j, toks)
+        toks.append(tok)
+        if tok.kind == "punct" and tok.text in "{}":
+            depth += 1 if tok.text == "{" else -1
             if depth == 0:
                 return j
-        else:
-            j += 1
     raise LexError("unterminated template expression")
 
 
@@ -257,7 +259,36 @@ def _regex_allowed(toks: list[Tok]) -> bool:
         return last.text in _REGEX_AFTER_WORDS and not _is_property(toks, last)
     if last.kind in ("string", "template", "regex"):
         return False
-    return last.text not in ")]}"
+    if last.text in "+-" and _doubled(toks, last):
+        return False  # ``i++ / 2``
+    if last.text == ")":
+        return _closes_a_condition(toks)
+    return last.text not in "]}"
+
+
+def _doubled(toks: list[Tok], last: Tok) -> bool:
+    """Whether the punctuation ``last`` stands right after another of itself."""
+    at = len(toks) - 1
+    while toks[at] is not last:
+        at -= 1
+    return at > 0 and toks[at - 1].text == last.text
+
+
+def _closes_a_condition(toks: list[Tok]) -> bool:
+    """Whether the last ``)`` closes the head of ``if``, ``while`` or ``for``."""
+    skipped = ("ws", "nl", "line_comment", "block_comment", "removed")
+    significant = (tok for tok in reversed(toks) if tok.kind not in skipped)
+    depth = 0
+    for tok in significant:
+        if tok.kind == "punct":
+            depth += {")": 1, "(": -1}.get(tok.text, 0)
+            if depth == 0:
+                break
+    word = next(significant, None)
+    if word is None or word.text not in ("if", "while", "for", "with"):
+        return False
+    before = next(significant, None)
+    return before is None or before.text != "."
 
 
 def _starts_jsx(src: str, i: int, toks: list[Tok]) -> bool:
@@ -525,7 +556,7 @@ _CSS_TOKEN = re.compile(
       |(?P<url>url\(\s*[^'")\s][^)]*\))
       |(?P<ws>\s+)
       |(?P<punct>[{};:,])
-      |(?P<other>[^\s/"'u{};:,]+|.)""",
+      |(?P<other>(?:\\.|[^\s/"'u{};:,\\])+|.)""",
     re.S | re.X | re.I,
 )
 
@@ -651,13 +682,14 @@ def compress_html(src: str, level: int) -> str:
     check_level(level)
     if not src.strip():
         return src
-    pieces = _HTML_RAW.split(src)
     out: list[str] = []
-    # split() with two groups yields: text, whole raw block, tag name, text, ...
-    for index in range(0, len(pieces), 3):
-        out.append(_html_text(pieces[index], level))
-        if index + 1 < len(pieces):
-            out.append(pieces[index + 1])
+    done = 0
+    for raw in _HTML_RAW.finditer(src):
+        if raw.group(2) is None:
+            continue
+        out += [_html_text(src[done : raw.start()], level), raw.group(2)]
+        done = raw.end()
+    out.append(_html_text(src[done:], level))
     return "".join(out)
 
 
@@ -684,11 +716,14 @@ def _html_text(text: str, level: int) -> str:
 
     # Comments outside script/style blocks; the blocks are handled separately.
     parts = re.split(r"(<script\b.*?</script\s*>|<style\b.*?</style\s*>)", text, flags=re.I | re.S)
-    for i in range(0, len(parts), 2):
-        parts[i] = _HTML_COMMENT.sub("", parts[i])
+    for i, part in enumerate(parts):
+        if not i % 2:
+            parts[i] = _HTML_COMMENT.sub("", part)
+        elif part[:7].lower() == "<script":
+            parts[i] = _HTML_SCRIPT.sub(script, part)
+        else:  # never over a script, whose strings may hold "<style>"
+            parts[i] = _HTML_STYLE.sub(style, part)
     text = "".join(parts)
-    text = _HTML_SCRIPT.sub(script, text)
-    text = _HTML_STYLE.sub(style, text)
     lines = [line.rstrip() for line in text.split("\n")]
     out: list[str] = []
     for line in lines:

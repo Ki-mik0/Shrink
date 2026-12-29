@@ -14,6 +14,7 @@ from typing import TextIO
 
 from shrink.compressors.base import Step
 from shrink.document import Document
+from shrink.messages import visible
 from shrink.observability.stats import StatsReporter
 
 MAX_DIFF_CHARS = 200_000  # difflib is quadratic in the worst case
@@ -54,5 +55,6 @@ class DiffReporter:
                 n=1,
                 lineterm="",
             )
-            out.write("".join(line + "\n" for line in lines))
+            shown = visible if out.isatty() else str  # raw when redirected to a file
+            out.write("".join(shown(line) + "\n" for line in lines))
         out.flush()

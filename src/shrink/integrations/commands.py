@@ -9,15 +9,17 @@ exits. ``shrink wrap`` alone only runs the proxy, for any other tool.
 from __future__ import annotations
 
 import os
-import shutil
+import re
 import subprocess
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 import click
 
 from shrink import messages
+from shrink.programs import find_program
 
 
 @dataclass(frozen=True)
@@ -32,6 +34,7 @@ APIS = {
     "openai": Api("OPENAI_BASE_URL", "/v1", "https://api.openai.com"),
 }
 AGENTS = {"claude": "anthropic", "codex": "openai"}
+_PROXY_VARIABLE = "SHRINK_PROXY_URL"  # the proxy an outer `shrink wrap` started
 
 
 def _agent_api(command: tuple[str, ...], api: str | None) -> str:
@@ -53,7 +56,9 @@ def _upstream(api: Api, explicit: str | None) -> str:
     if explicit:
         return explicit.rstrip("/")
     current = os.environ.get(api.variable, "").rstrip("/")
-    if current and not current.startswith("http://127.0.0.1:"):
+    # a local model or gateway is kept; only shrink's own earlier proxy is replaced
+    own = os.environ.get(_PROXY_VARIABLE, "") + api.suffix
+    if current and current != own:
         return current.removesuffix(api.suffix) if api.suffix else current
     return api.default_upstream
 
@@ -144,17 +149,62 @@ def wrap(  # noqa: PLR0917 - one parameter per Click option
         finally:
             _finish(proxy, log)
         return
-    executable = shutil.which(command[0])
+    executable = find_program(command[0])
     if executable is None:
-        raise click.UsageError(f"command not found: {command[0]}")
+        raise click.UsageError(
+            f"command not found on PATH: {command[0]} (write the path to run one from a folder)"
+        )
+    argv = _argv(executable, command[1:])
     proxy.start()
-    env = {**os.environ, spec.variable: base}
+    env = {**os.environ, spec.variable: base, _PROXY_VARIABLE: proxy.url}
     try:
-        child = subprocess.Popen([executable, *command[1:]], env=env)
+        child = subprocess.Popen(argv, env=env)
         code = _wait(child)
     finally:
         _finish(proxy, log)
     raise click.exceptions.Exit(code)
+
+
+# The line of an npm ".cmd" shim that starts the program: "%dp0%\\...\\cli.js" %*
+_SHIM = re.compile(
+    r'(?:^|&|"%_prog%")[ \t]*"%(?:~dp0|dp0%)\\?([^"%]+\.(?:js|mjs|cjs|exe))"[ \t]+%\*', re.I | re.M
+)
+_CMD_SPECIAL = frozenset('&|<>^"%!\r\n')
+
+
+def _argv(executable: str, args: Sequence[str]) -> list[str]:
+    """What to start. cmd.exe reads the arguments of a batch file once more as
+    commands, so an npm shim is bypassed and others refuse such characters. A shim
+    with no node.exe beside it is bypassed too: it starts a bare ``node``, which
+    cmd.exe looks for in the current folder first."""
+    if os.name != "nt" or Path(executable).suffix.lower() not in (".cmd", ".bat"):
+        return [executable, *args]
+    special = any(char in _CMD_SPECIAL for arg in args for char in arg)
+    folder = Path(executable).parent
+    text = Path(executable).read_text(encoding="utf-8", errors="replace")
+    found = _SHIM.search(text)
+    target = folder / found.group(1) if found else None
+    local = folder / "node.exe"
+    bare = (
+        target is not None
+        and target.suffix.lower() != ".exe"
+        and not local.is_file()
+        and "NODE_PATH" not in text  # a shim that sets it cannot be bypassed
+    )
+    if not special and not bare:
+        return [executable, *args]
+    if target is not None and target.is_file():
+        if target.suffix.lower() == ".exe":
+            return [str(target), *args]
+        node = str(local) if local.is_file() else find_program("node")
+        if node:
+            return [node, str(target), *args]
+    if not special:
+        return [executable, *args]
+    raise click.UsageError(
+        f"{Path(executable).name} is a batch file, where & | < > ^ % ! and quotes in an "
+        "argument would run as commands; pass the text on stdin or run the program itself"
+    )
 
 
 def _wait(child: subprocess.Popen[bytes]) -> int:

@@ -1,0 +1,33 @@
+{
+ "model": "particle-ai/particle-1:free",
+ "variant": "edit",
+ "run": 2,
+ "prompt_sha256": "74f2838f646d7d56",
+ "reasoning": "low",
+ "seconds": 213.0,
+ "finish_reason": "stop",
+ "usage": {
+  "prompt_tokens": 30919,
+  "completion_tokens": 13558,
+  "total_tokens": 44477,
+  "cost": 0,
+  "is_byok": false,
+  "prompt_tokens_details": {
+   "cached_tokens": 30720,
+   "cache_write_tokens": 0,
+   "audio_tokens": 0,
+   "video_tokens": 0
+  },
+  "cost_details": {
+   "upstream_inference_cost": 0,
+   "upstream_inference_prompt_cost": 0,
+   "upstream_inference_completions_cost": 0
+  },
+  "completion_tokens_details": {
+   "reasoning_tokens": 12010,
+   "image_tokens": 0,
+   "audio_tokens": 0
+  }
+ },
+ "content": "## Patch: click/__init__.py\n```python\nfrom .types import DURATION as DURATION\nfrom .types import DurationParamType as DurationParamType\n```\n\n## Patch: click/types.py\n```python\nimport re\n\nclass DurationParamType(ParamType[int]):\n name = \"duration\"\n\n def convert(\n  self, value: t.Any, param: Parameter | None, ctx: Context | None\n ) -> int:\n  if isinstance(value, int) and not isinstance(value, bool):\n   if value < 0:\n    self.fail(_(\"'{}' is not a valid duration.\").format(value), param, ctx)\n   return value\n  if not isinstance(value, str):\n   self.fail(_(\"'{}' is not a valid duration.\").format(value), param, ctx)\n  if value.isdigit():\n   return int(value)\n  match = re.fullmatch(\n   r\"(?:(\\d+)d)?(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?\", value\n  )\n  if match is None or not any(match.groups()):\n   self.fail(_(\"'{}' is not a valid duration.\").format(value), param, ctx)\n  days, hours, minutes, seconds = (\n   int(part) if part else 0 for part in match.groups()\n  )\n  return days * 86400 + hours * 3600 + minutes * 60 + seconds\n\nDURATION: t.Final[DurationParamType] = DurationParamType()\n```\n\n## Patch: click/core.py\n```python\n def add_command(\n  self,\n  cmd: Command,\n  name: str | None = None,\n  aliases: cabc.Sequence[str] | None = None,\n ) -> None:\n  name = name or cmd.name\n  if name is None:\n   raise TypeError(\"Command has no name.\")\n  _check_nested_chain(self, name, cmd, register=True)\n  if aliases is None:\n   aliases = []\n  elif isinstance(aliases, str):\n   aliases = [aliases]\n  else:\n   aliases = list(aliases)\n  alias_map = getattr(self, \"_command_aliases\", None)\n  if alias_map is None:\n   alias_map = {}\n   self._command_aliases = alias_map\n  if name in self.commands or name in alias_map:\n   raise ValueError(f\"Command name {name!r} is already in use.\")\n  seen: set[str] = set()\n  for alias in aliases:\n   if alias == name or alias in seen:\n    continue\n   if alias in self.commands or alias in alias_map:\n    raise ValueError(f\"Command alias {alias!r} is already in use.\")\n   seen.add(alias)\n  self.commands[name] = cmd\n  for alias in aliases:\n   if alias != name and alias not in alias_map:\n    alias_map[alias] = name\n\n def command(\n  self, *args: t.Any, **kwargs: t.Any\n ) -> t.Callable[[t.Callable[..., t.Any]], Command] | Command:\n  from .decorators import command\n  aliases = kwargs.pop(\"aliases\", None)\n  cls = kwargs.pop(\"cls\", None)\n  if cls is None:\n   cls = self.command_class\n  func = None\n  if args and callable(args[0]):\n   func = args[0]\n   args = args[1:]\n  def decorator(f: t.Callable[..., t.Any]) -> Command:\n   cmd = command(*args, cls=cls, **kwargs)(f)\n   self.add_command(cmd, aliases=aliases)\n   return cmd\n  if func is not None:\n   return decorator(func)\n  return decorator\n\n def group(\n  self, *args: t.Any, **kwargs: t.Any\n ) -> t.Callable[[t.Callable[..., t.Any]], Group] | Group:\n  from .decorators import group\n  aliases = kwargs.pop(\"aliases\", None)\n  cls = kwargs.pop(\"cls\", None)\n  if cls is None:\n   cls = self.group_class\n  func = None\n  if args and callable(args[0]):\n   func = args[0]\n   args = args[1:]\n  def decorator(f: t.Callable[..., t.Any]) -> Group:\n   grp = group(*args, cls=cls, **kwargs)(f)\n   self.add_command(grp, aliases=aliases)\n   return grp\n  if func is not None:\n   return decorator(func)\n  return decorator\n\n def get_command(self, ctx: Context, cmd_name: str) -> Command | None:\n  rv = self.commands.get(cmd_name)\n  if rv is not None:\n   return rv\n  alias_map = getattr(self, \"_command_aliases\", None)\n  if alias_map is not None:\n   canonical = alias_map.get(cmd_name)\n   if canonical is not None:\n    return self.commands.get(canonical)\n  return None\n\n def resolve_command(\n  self, ctx: Context, args: list[str]\n ) -> tuple[str | None, Command | None, list[str]]:\n  cmd_name = make_str(args[0])\n  original_cmd_name = cmd_name\n  cmd = self.get_command(ctx, cmd_name)\n  if cmd is None and ctx.token_normalize_func is not None:\n   cmd_name = ctx.token_normalize_func(cmd_name)\n   cmd = self.get_command(ctx, cmd_name)\n  if cmd is None and not ctx.resilient_parsing:\n   if _split_opt(cmd_name)[0]:\n    self.parse_args(ctx, args)\n   ctx.fail(_(\"No such command {name!r}.\").format(name=original_cmd_name))\n  if cmd is not None:\n   alias_map = getattr(self, \"_command_aliases\", None)\n   if alias_map is not None and cmd_name in alias_map:\n    cmd_name = alias_map[cmd_name]\n   elif cmd.name is not None:\n    cmd_name = cmd.name\n  return cmd_name if cmd else None, cmd, args[1:]\n\n def format_commands(self, ctx: Context, formatter: HelpFormatter) -> None:\n  commands = []\n  alias_map = getattr(self, \"_command_aliases\", {})\n  for subcommand in self.list_commands(ctx):\n   cmd = self.get_command(ctx, subcommand)\n   if cmd is None or cmd.hidden:\n    continue\n   aliases = [a for a, n in alias_map.items() if n == subcommand]\n   display = subcommand\n   if aliases:\n    display = f\"{subcommand} ({', '.join(aliases)})\"\n   commands.append((display, cmd))\n  if commands:\n   limit = formatter.width - 6 - max(len(name) for name, _ in commands)\n   rows = []\n   for name, cmd in commands:\n    help = cmd.get_short_help_str(limit)\n    rows.append((name, help))\n   if rows:\n    with formatter.section(_(\"Commands\")):\n     formatter.write_dl(rows)\n```"
+}

@@ -16,7 +16,8 @@ file through unchanged (fail-open).
 from __future__ import annotations
 
 import ast
-import copy
+import contextlib
+from collections.abc import Iterator
 
 
 class ValidationError(ValueError):
@@ -46,8 +47,9 @@ def check_same_code(
 
 def check_same_signatures(before: ast.Module, after_text: str) -> None:
     after = _parse(after_text)
-    if _dump(_hollow(before), True) != _dump(_hollow(after), True):
-        raise ValidationError("output changed something outside function bodies")
+    with _hollow(before), _hollow(after):
+        if _dump(before, True) != _dump(after, True):
+            raise ValidationError("output changed something outside function bodies")
 
 
 def _parse(text: str) -> ast.Module:
@@ -65,17 +67,34 @@ def _is_docstring(stmt: ast.stmt) -> bool:
     )
 
 
+# The trees are cut in place and put back: a copy of a large one costs far more
+# than everything else these checks do.
+
+
 def _dump(tree: ast.Module, ignore_docstrings: bool, ignore_stubs: bool = False) -> str:
-    if ignore_docstrings or ignore_stubs:
-        tree = copy.deepcopy(tree)
+    if not (ignore_docstrings or ignore_stubs):
+        return ast.dump(tree)
+    bodies: list[tuple[ast.AST, list[ast.stmt]]] = []
+    try:
         for node in ast.walk(tree):
             if not isinstance(node, _SCOPES):
                 continue
-            if ignore_docstrings and node.body and _is_docstring(node.body[0]):
-                node.body = node.body[1:]
-            if ignore_stubs and len(node.body) == 1 and _is_ellipsis(node.body[0]):
-                node.body = []
-    return ast.dump(tree)
+            body = node.body
+            if ignore_docstrings and body and _is_docstring(body[0]):
+                body = body[1:]
+            if ignore_stubs and len(body) == 1 and _is_ellipsis(body[0]):
+                body = []
+            if body is not node.body:
+                bodies.append((node, node.body))
+                node.body = body
+        return ast.dump(tree)
+    finally:
+        _put_back(bodies)
+
+
+def _put_back(bodies: list[tuple[ast.AST, list[ast.stmt]]]) -> None:
+    for node, body in reversed(bodies):
+        node.body = body  # type: ignore[attr-defined]
 
 
 def _is_ellipsis(stmt: ast.stmt) -> bool:
@@ -86,16 +105,21 @@ def _is_ellipsis(stmt: ast.stmt) -> bool:
     )
 
 
-def _hollow(tree: ast.Module) -> ast.Module:
-    """A copy where every outermost function keeps only its docstring."""
-    tree = copy.deepcopy(tree)
-    _hollow_children(tree)
-    return tree
+@contextlib.contextmanager
+def _hollow(tree: ast.Module) -> Iterator[None]:
+    """Meanwhile every outermost function keeps only its docstring."""
+    bodies: list[tuple[ast.AST, list[ast.stmt]]] = []
+    try:
+        _hollow_children(tree, bodies)
+        yield
+    finally:
+        _put_back(bodies)
 
 
-def _hollow_children(node: ast.AST) -> None:
+def _hollow_children(node: ast.AST, bodies: list[tuple[ast.AST, list[ast.stmt]]]) -> None:
     for child in ast.iter_child_nodes(node):
         if isinstance(child, _FUNCTIONS):
+            bodies.append((child, child.body))
             child.body = child.body[:1] if child.body and _is_docstring(child.body[0]) else []
         else:
-            _hollow_children(child)
+            _hollow_children(child, bodies)

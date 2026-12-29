@@ -182,6 +182,10 @@ def detect(head: list[str]) -> Format | None:
     texts = [line_text(line) for line in head]
     if texts[:1] == ["<documents>"]:
         return FORMATS["cxml"]
+    # a stream that opens with a files-to-prompt header is one: a "# Files" or a
+    # "<files>" further down is then a line of some file's text
+    if FORMATS["files-to-prompt"].header(head[:2]) is not None:
+        return FORMATS["files-to-prompt"]
     if any(text in _XML_MARKERS for text in texts):
         return FORMATS["repomix-xml"]
     if any(text in _MD_MARKERS for text in texts):
@@ -191,6 +195,4 @@ def detect(head: list[str]) -> Format | None:
         found = plain.header(head[i : i + 3])
         if found is not None:
             return plain
-    if FORMATS["files-to-prompt"].header(head[:2]) is not None:
-        return FORMATS["files-to-prompt"]
     return None

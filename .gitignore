@@ -24,4 +24,8 @@ coverage.xml
 .idea/
 Thumbs.db
 .DS_Store
-eval/results/.works-cache.json
+eval/results/**/.works-cache.json
+eval/generation/click/starter/
+
+# Local Claude Code agents and settings
+.claude/

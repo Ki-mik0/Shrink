@@ -15,6 +15,7 @@ through unchanged with a warning (fail-open).
 from __future__ import annotations
 
 import ast
+import codecs
 import functools
 import io
 import re
@@ -100,12 +101,21 @@ class CodeCompressor:
 # ------------------------------------------------------------------ source helpers
 
 
+# PEP 263: the encoding Python reads the file with
+_CODING = re.compile(r"^\ufeff?[ \t\f]*#.*?coding[:=][ \t]*([-_.a-zA-Z0-9]+)")
+
+
 class _Source:
     """Text plus the conversions between ``ast`` positions and string offsets."""
 
     def __init__(self, text: str) -> None:
         if _LONE_CR.search(text):
             raise ValueError("lone CR line endings are not supported")
+        for line in text.split("\n", 2)[:2]:
+            cookie = _CODING.match(line)
+            if cookie and codecs.lookup(cookie[1]).name not in ("utf-8", "ascii"):
+                # Python would read other code than the one parsed here
+                raise ValueError(f"the file declares the encoding {cookie[1]}")
         self.text = text
         self.starts = [0] + [m.end() for m in re.finditer("\n", text)]
 

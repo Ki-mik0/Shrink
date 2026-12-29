@@ -26,8 +26,11 @@ from dataclasses import dataclass
 
 _EDIT_HEADER = re.compile(r"^## Edit: *(?P<path>.+?) *$", re.M)
 _ANY_HEADER = re.compile(r"^## (?:File|Edit): ", re.M)
+_SEARCH_LINE = re.compile(r"^<{7} SEARCH[ \t]*\r?$", re.M)
+_INSIDE = r"(?:(?!^<{7} SEARCH).)*?"  # a block left open never takes in the next one
 _BLOCK = re.compile(
-    r"^<{7} SEARCH[ \t]*\r?\n(?P<search>.*?)^={7}[ \t]*\r?\n(?P<replace>.*?)^>{7} REPLACE[ \t]*$",
+    rf"^<{{7}} SEARCH[ \t]*\r?\n(?P<search>{_INSIDE})^={{7}}[ \t]*\r?\n"
+    rf"(?P<replace>{_INSIDE})^>{{7}} REPLACE[ \t]*$",
     re.M | re.S,
 )
 _COMMENT_ONLY = re.compile(r"^\s*(#|//|/\*|\*|<!--)")
@@ -44,6 +47,7 @@ class FileEdits:
     path: str
     edits: list[Edit]
     body: str = ""  # the section as written, for answers that put a whole file there
+    malformed: int = 0  # blocks opened with SEARCH that are not in the whole form
 
 
 class EditError(ValueError):
@@ -63,7 +67,9 @@ def split_edits(text: str) -> tuple[str, list[FileEdits]]:
         kept.append(text[pos : header.start()])
         body = text[header.end() : end]
         edits = [Edit(m["search"], m["replace"]) for m in _BLOCK.finditer(body)]
-        found.append(FileEdits(header["path"].strip().strip("`"), edits, body))
+        broken = len(_SEARCH_LINE.findall(body)) - len(edits)
+        path = header["path"].strip().strip("`")
+        found.append(FileEdits(path, edits, body, max(broken, 0)))
         pos = end
     kept.append(text[pos:])
     return "".join(kept), found

@@ -52,3 +52,31 @@ class KeepCompressor:
         if isinstance(self.inner, Traceable):
             return self.inner.trace(self._marked(doc), level)
         return [Step(self.name, self.compress(doc, level))]
+
+
+class SkeletonWatch:
+    """Another compressor that notes whether it turned Python bodies into ``...``,
+    so the CLI can warn when an unprotected answer may invent them."""
+
+    def __init__(self, inner: Compressor) -> None:
+        self.inner = inner
+        self.hidden = False
+        self.name = inner.name
+        self.summary = inner.summary
+        self.help = inner.help
+
+    def _note(self, doc: Document, out: Document, level: int) -> Document:
+        if not self.hidden and level >= 3 and out.text != doc.text and "..." in out.text:
+            self.hidden = choose_mode(doc) == "code"
+        return out
+
+    def compress(self, doc: Document, level: int) -> Document:
+        return self._note(doc, self.inner.compress(doc, level), level)
+
+    def trace(self, doc: Document, level: int) -> list[Step]:
+        if isinstance(self.inner, Traceable):
+            steps = self.inner.trace(doc, level)
+            if steps:
+                self._note(doc, steps[-1].after, level)
+            return steps
+        return [Step(self.name, self.compress(doc, level))]

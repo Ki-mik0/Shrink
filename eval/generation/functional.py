@@ -465,7 +465,7 @@ def main(root: Path) -> None:
             results[name] = None
         except BaseException as exc:
             last = traceback.extract_tb(exc.__traceback__)[-1]
-            message = str(exc) or f"assertion on line {last.lineno}"
+            message = str(exc) or f"assertion on line {last.lineno}: {last.line}"
             results[name] = f"{type(exc).__name__}: {message}"[:300]
     print(json.dumps(results))
 

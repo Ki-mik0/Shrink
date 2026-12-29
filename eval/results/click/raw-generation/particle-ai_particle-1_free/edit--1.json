@@ -1,0 +1,33 @@
+{
+ "model": "particle-ai/particle-1:free",
+ "variant": "edit",
+ "run": 1,
+ "prompt_sha256": "74f2838f646d7d56",
+ "reasoning": "low",
+ "seconds": 298.7,
+ "finish_reason": "stop",
+ "usage": {
+  "prompt_tokens": 30919,
+  "completion_tokens": 11648,
+  "total_tokens": 42567,
+  "cost": 0,
+  "is_byok": false,
+  "prompt_tokens_details": {
+   "cached_tokens": 0,
+   "cache_write_tokens": 0,
+   "audio_tokens": 0,
+   "video_tokens": 0
+  },
+  "cost_details": {
+   "upstream_inference_cost": 0,
+   "upstream_inference_prompt_cost": 0,
+   "upstream_inference_completions_cost": 0
+  },
+  "completion_tokens_details": {
+   "reasoning_tokens": 10126,
+   "image_tokens": 0,
+   "audio_tokens": 0
+  }
+ },
+ "content": "## Patch: click/__init__.py\n```python\nfrom .types import DURATION as DURATION\nfrom .types import DurationParamType as DurationParamType\n```\n\n## Patch: click/types.py\n```python\nimport re\n\nclass DurationParamType(ParamType[int]):\n name = \"duration\"\n _re = re.compile(r\"^(?:(\\d+)d)?(?:(\\d+)h)?(?:(\\d+)m)?(?:(\\d+)s)?$\")\n\n def get_metavar(self, param: Parameter, ctx: Context) -> str:\n  return \"DURATION\"\n\n def convert(self, value: t.Any, param: Parameter | None, ctx: Context | None) -> int:\n  if isinstance(value, int):\n   return value\n  if not isinstance(value, str) or not value:\n   self.fail(_(\"'%s' is not a valid duration.\") % value, param, ctx)\n  if value.isdigit():\n   return int(value)\n  m = self._re.match(value)\n  if m is None or not any(m.groups()):\n   self.fail(_(\"'%s' is not a valid duration.\") % value, param, ctx)\n  days, hours, minutes, seconds = (int(x) if x else 0 for x in m.groups())\n  return days * 86400 + hours * 3600 + minutes * 60 + seconds\n\n def __repr__(self) -> str:\n  return \"DURATION\"\n\nDURATION: t.Final[DurationParamType] = DurationParamType()\n```\n\n## Patch: click/core.py\n```python\ndef _group_canonical_name(self: Group, name: str) -> str | None:\n aliases = getattr(self, \"aliases\", {})\n if name in aliases:\n  return aliases[name]\n if name in self.commands:\n  return name\n return None\n\ndef _group_add_command(\n self: Group,\n cmd: Command,\n name: str | None = None,\n aliases: cabc.Iterable[str] | str | None = None,\n) -> None:\n name = name or cmd.name\n if name is None:\n  raise TypeError(\"Command has no name.\")\n if isinstance(aliases, str):\n  aliases = [aliases]\n alias_list = list(aliases or ())\n existing = set(self.commands)\n existing.update(getattr(self, \"aliases\", {}))\n seen = set(existing)\n seen.add(name)\n if name in existing:\n  raise ValueError(f\"Command name {name!r} is already registered.\")\n for alias in alias_list:\n  if alias in seen:\n   raise ValueError(f\"Command alias {alias!r} is already registered.\")\n  seen.add(alias)\n _check_nested_chain(self, name, cmd, register=True)\n self.commands[name] = cmd\n if alias_list:\n  if not hasattr(self, \"aliases\"):\n   self.aliases = {}\n  for alias in alias_list:\n   self.aliases[alias] = name\n\ndef _group_get_command(self: Group, ctx: Context, cmd_name: str) -> Command | None:\n aliases = getattr(self, \"aliases\", {})\n if cmd_name in aliases:\n  cmd_name = aliases[cmd_name]\n return self.commands.get(cmd_name)\n\ndef _group_resolve_command(\n self: Group, ctx: Context, args: list[str]\n) -> tuple[str | None, Command | None, list[str]]:\n cmd_name = make_str(args[0])\n original_cmd_name = cmd_name\n cmd = self.get_command(ctx, cmd_name)\n if cmd is None and ctx.token_normalize_func is not None:\n  cmd_name = ctx.token_normalize_func(cmd_name)\n  cmd = self.get_command(ctx, cmd_name)\n if cmd is None and not ctx.resilient_parsing:\n  if _split_opt(cmd_name)[0]:\n   self.parse_args(ctx, args)\n  ctx.fail(_(\"No such command {name!r}.\").format(name=original_cmd_name))\n if cmd is not None:\n  canonical = _group_canonical_name(self, cmd_name)\n  if canonical is not None:\n   cmd_name = canonical\n return cmd_name if cmd else None, cmd, args[1:]\n\ndef _group_format_commands(\n self: Group, ctx: Context, formatter: HelpFormatter\n) -> None:\n commands = []\n for subcommand in self.list_commands(ctx):\n  cmd = self.get_command(ctx, subcommand)\n  if cmd is None:\n   continue\n  if cmd.hidden:\n   continue\n  commands.append((subcommand, cmd))\n if commands:\n  limit = formatter.width - 6 - max(len(cmd[0]) for cmd in commands)\n  rows = []\n  aliases = getattr(self, \"aliases\", {})\n  for subcommand, cmd in commands:\n   help = cmd.get_short_help_str(limit)\n   alias_list = [a for a, c in aliases.items() if c == subcommand]\n   if alias_list:\n    subcommand = f\"{subcommand} ({', '.join(alias_list)})\"\n   rows.append((subcommand, help))\n  if rows:\n   with formatter.section(_(\"Commands\")):\n    formatter.write_dl(rows)\n\ndef _group_command(self: Group, *args: t.Any, **kwargs: t.Any) -> t.Any:\n from .decorators import command\n if self.command_class is not None and kwargs.get(\"cls\") is None:\n  kwargs[\"cls\"] = self.command_class\n aliases = kwargs.pop(\"aliases\", None)\n func = None\n if args and callable(args[0]):\n  func = args[0]\n  args = args[1:]\n def decorator(f: t.Callable[..., t.Any]) -> Command:\n  cmd = command(*args, **kwargs)(f)\n  self.add_command(cmd, aliases=aliases)\n  return cmd\n if func is not None:\n  return decorator(func)\n return decorator\n\ndef _group_group(self: Group, *args: t.Any, **kwargs: t.Any) -> t.Any:\n from .decorators import group\n if self.group_class is not None:\n  if kwargs.get(\"cls\") is None:\n   kwargs[\"cls\"] = self.group_class\n else:\n  if kwargs.get(\"cls\") is None:\n   kwargs[\"cls\"] = type(self)\n aliases = kwargs.pop(\"aliases\", None)\n func = None\n if args and callable(args[0]):\n  func = args[0]\n  args = args[1:]\n def decorator(f: t.Callable[..., t.Any]) -> Group:\n  cmd = group(*args, **kwargs)(f)\n  self.add_command(cmd, aliases=aliases)\n  return cmd\n if func is not None:\n  return decorator(func)\n return decorator\n\nGroup.add_command = _group_add_command\nGroup.get_command = _group_get_command\nGroup.resolve_command = _group_resolve_command\nGroup.format_commands = _group_format_commands\nGroup.command = _group_command\nGroup.group = _group_group\n```"
+}

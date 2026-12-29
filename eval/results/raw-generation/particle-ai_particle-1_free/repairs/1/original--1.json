@@ -1,0 +1,34 @@
+{
+ "variant": "original+repair",
+ "run": 1,
+ "round": 1,
+ "request": "The code in your answer does not work yet. Fix it.\n\nTest output:\n```\nFAILED audit log records login and login_failed: AssertionError: events: ['register', 'login']\n```\n\nAnswer only with the files you need to change, each in full, in the same format as before. Your previous answer stays applied: the fix goes on top of it.\n",
+ "prompt_sha256": "74ea4fd29a25c5f1",
+ "seconds": 468.6,
+ "finish_reason": "stop",
+ "usage": {
+  "prompt_tokens": 20214,
+  "completion_tokens": 1149,
+  "total_tokens": 21363,
+  "cost": 0,
+  "is_byok": false,
+  "prompt_tokens_details": {
+   "cached_tokens": 12032,
+   "cache_write_tokens": 0,
+   "audio_tokens": 0,
+   "video_tokens": 0
+  },
+  "cost_details": {
+   "upstream_inference_cost": 0,
+   "upstream_inference_prompt_cost": 0,
+   "upstream_inference_completions_cost": 0
+  },
+  "completion_tokens_details": {
+   "reasoning_tokens": 162,
+   "image_tokens": 0,
+   "audio_tokens": 0
+  }
+ },
+ "input_tokens": 19220,
+ "content": "## File: backend/app/routers/auth.py\n```python\n\"\"\"Account registration, sign-in and the signed-in user endpoint.\"\"\"\n\nfrom __future__ import annotations\n\nimport re\nimport sqlite3\n\nfrom fastapi import APIRouter, Depends, status\nfrom pydantic import BaseModel, field_validator\n\nfrom app.config import Settings, get_settings\nfrom app.db import audit, get_db, utc_now\nfrom app.errors import bad_request, conflict, unauthorized\nfrom app.security import (\n    CurrentUser,\n    create_access_token,\n    get_current_user,\n    hash_password,\n    password_problem,\n    verify_password,\n)\n\nrouter = APIRouter(prefix=\"/api/auth\", tags=[\"auth\"])\n\nUSERNAME_RE = re.compile(r\"^[A-Za-z0-9_-]{3,32}$\")\n\n\nclass RegisterRequest(BaseModel):\n    username: str\n    password: str\n\n    @field_validator(\"username\")\n    @classmethod\n    def validate_username(cls, value: str) -> str:\n        if not USERNAME_RE.fullmatch(value):\n            raise ValueError(\"Username must be 3-32 characters of letters, digits, '_' or '-'.\")\n        return value\n\n\nclass LoginRequest(BaseModel):\n    username: str\n    password: str\n\n\nclass UserOut(BaseModel):\n    id: int\n    username: str\n    created_at: str\n\n\nclass TokenOut(BaseModel):\n    access_token: str\n    token_type: str\n    expires_in: int\n\n\n@router.post(\n    \"/register\",\n    response_model=UserOut,\n    status_code=status.HTTP_201_CREATED,\n    summary=\"Create an account\",\n)\ndef register(\n    payload: RegisterRequest,\n    conn: sqlite3.Connection = Depends(get_db),\n) -> UserOut:\n    problem = password_problem(payload.password)\n    if problem is not None:\n        raise bad_request(\"weak_password\", problem)\n\n    existing = conn.execute(\n        \"SELECT id FROM users WHERE username = ?\",\n        (payload.username,),\n    ).fetchone()\n    if existing is not None:\n        raise conflict(\"username_taken\", \"That username is already taken.\")\n\n    created_at = utc_now()\n    try:\n        cursor = conn.execute(\n            \"INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)\",\n            (payload.username, hash_password(payload.password), created_at),\n        )\n    except sqlite3.IntegrityError as exc:\n        raise conflict(\"username_taken\", \"That username is already taken.\") from exc\n\n    user_id = int(cursor.lastrowid)\n    audit(conn, \"register\", user_id)\n    return UserOut(id=user_id, username=payload.username, created_at=created_at)\n\n\n@router.post(\"/login\", response_model=TokenOut, summary=\"Sign in\")\ndef login(\n    payload: LoginRequest,\n    conn: sqlite3.Connection = Depends(get_db),\n    settings: Settings = Depends(get_settings),\n) -> TokenOut:\n    row = conn.execute(\n        \"SELECT id, username, password_hash FROM users WHERE username = ?\",\n        (payload.username,),\n    ).fetchone()\n\n    if row is None:\n        audit(conn, \"login_failed\", None, f\"username={payload.username}\")\n        # The failed sign-in raises, which would roll the request's transaction\n        # back; commit first so the audit entry is kept.\n        conn.commit()\n        raise unauthorized(\"invalid_credentials\", \"Invalid username or password.\")\n\n    if not verify_password(payload.password, row[\"password_hash\"]):\n        audit(conn, \"login_failed\", row[\"id\"], f\"username={payload.username}\")\n        conn.commit()\n        raise unauthorized(\"invalid_credentials\", \"Invalid username or password.\")\n\n    audit(conn, \"login\", row[\"id\"])\n    token = create_access_token(row[\"id\"], row[\"username\"], settings)\n    return TokenOut(\n        access_token=token,\n        token_type=\"bearer\",\n        expires_in=settings.token_ttl,\n    )\n\n\n@router.get(\"/me\", response_model=UserOut, summary=\"The signed-in user\")\ndef me(\n    user: CurrentUser = Depends(get_current_user),\n    conn: sqlite3.Connection = Depends(get_db),\n) -> UserOut:\n    row = conn.execute(\n        \"SELECT id, username, created_at FROM users WHERE id = ?\",\n        (user.id,),\n    ).fetchone()\n    if row is None:\n        raise unauthorized(\"invalid_token\", \"Your session is invalid or has expired.\")\n    return UserOut(id=row[\"id\"], username=row[\"username\"], created_at=row[\"created_at\"])\n```"
+}

@@ -5,17 +5,18 @@ Reasoning effort: low, none. Input tokens: whole prompt, o200k_base. Output toke
 
 | Context | Input | Input saved | Output | Total | Total saved | Cut off | Complete | Works | Python parses | Edits applied | Restored | Time, s |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| original | 11556 | +0.0% | 8846 | 20402 | +0.0% | 0/3 | 100% | 90% | 12/12 | — | — | 402 |
-| L1 | 11086 | -4.1% | 8606 | 19692 | -3.5% | 0/1 | 100% | 33% | 4/4 | — | — | 335 |
-| L2 | 8148 | -29.5% | 8111 | 16259 | -20.3% | 0/1 | 100% | 38% | 4/4 | — | — | 196 |
-| L3 | 5136 | -55.6% | 10556 | 15692 | -23.1% | 1/3 | 92% | 11% | 12/12 | — | — | 1546 |
-| L3+query | 8606 | -25.5% | 8916 | 17522 | -14.1% | 0/1 | 100% | 86% | 4/4 | — | — | 316 |
-| L3+brief | 5200 | -55.0% | 7703 | 12903 | -36.8% | 0/3 | 97% | 11% | 12/12 | — | — | 212 |
-| L3+no-docs+brief | 4270 | -63.0% | 9659 | 13929 | -31.7% | 0/3 | 67% | 5% | 10/10 | — | — | 165 |
-| L3+brief+edits | 5288 | -54.2% | 10819 | 16107 | -21.1% | 1/3 | 86% | 14% | 9/9 | 10/21 | — | 293 |
-| L3+brief+lazy | 5316 | -54.0% | 7635 | 12951 | -36.5% | 0/3 | 86% | 13% | 12/12 | — | 6 files, 24 invented bodies rejected | 153 |
-| L3+dedent+brief+lazy | 5200 | -55.0% | 7043 | 12243 | -40.0% | 0/3 | 86% | 11% | 12/12 | — | 6 files, 24 invented bodies rejected | 141 |
-| L3+keep+dedent+brief+patch | 5416 | -53.1% | 5850 | 11266 | -44.8% | 0/1 | 100% | 38% | 4/4 | — | 3 files, 8 invented bodies rejected | 137 |
+| original | 11556 | +0.0% | 8938 | 20494 | +0.0% | 0/5 | 100% | 90% | 20/20 | — | — | 705 |
+| L1 | 11086 | -4.1% | 8606 | 19692 | -3.9% | 0/1 | 100% | 33% | 4/4 | — | — | 335 |
+| L2 | 8148 | -29.5% | 8111 | 16259 | -20.7% | 0/1 | 100% | 38% | 4/4 | — | — | 196 |
+| L3 | 5136 | -55.6% | 10556 | 15692 | -23.4% | 1/3 | 92% | 11% | 12/12 | — | — | 1546 |
+| L3+query | 8606 | -25.5% | 8916 | 17522 | -14.5% | 0/1 | 100% | 86% | 4/4 | — | — | 316 |
+| L3+brief | 5200 | -55.0% | 7703 | 12903 | -37.0% | 0/3 | 97% | 11% | 12/12 | — | — | 212 |
+| L3+no-docs+brief | 4270 | -63.0% | 9659 | 13929 | -32.0% | 0/3 | 67% | 5% | 10/10 | — | — | 165 |
+| L3+brief+edits | 5288 | -54.2% | 10819 | 16107 | -21.4% | 1/3 | 86% | 14% | 9/9 | 10/21 | — | 293 |
+| L3+brief+lazy | 5316 | -54.0% | 7635 | 12951 | -36.8% | 0/3 | 86% | 13% | 12/12 | — | 6 files, 24 invented bodies rejected | 153 |
+| L3+dedent+brief+lazy | 5200 | -55.0% | 7043 | 12243 | -40.3% | 0/3 | 86% | 11% | 12/12 | — | 6 files, 24 invented bodies rejected | 141 |
+| L3+keep+dedent+brief+patch (reasoning none) | 5416 | -53.1% | 5850 | 11266 | — | 0/1 | 100% | 38% | 4/4 | — | 3 files, 8 invented bodies rejected | 137 |
+| edit | 5902 | -48.9% | 6704 | 12606 | -38.5% | 0/1 | 92% | 81% | 4/4 | — | 2 files, 6 invented bodies rejected | 58 |
 
 ## Missing parts
 
@@ -33,9 +34,12 @@ Reasoning effort: low, none. Input tokens: whole prompt, o200k_base. Output toke
 - L3+dedent+brief+lazy: frontend uses apiFetch, routers registered
 - L3+dedent+brief+lazy: frontend uses apiFetch, routers registered
 - L3+dedent+brief+lazy: routers registered
+- edit: frontend uses apiFetch
 
 ## Failed behaviour checks (one line per answer)
 
+- original: audit log records login and login_failed; todos: title must be 1-200 characters after trimming
+- original: audit log records login and login_failed; todos: title must be 1-200 characters after trimming
 - original: audit log records login and login_failed; todos: title must be 1-200 characters after trimming
 - original: audit log records login and login_failed; todos: title must be 1-200 characters after trimming
 - original: audit log records login and login_failed; todos: title must be 1-200 characters after trimming
@@ -61,3 +65,4 @@ Reasoning effort: low, none. Input tokens: whole prompt, o200k_base. Output toke
 - L3+dedent+brief+lazy: a database of the old version upgrades; audit log records login and login_failed; frontend: sign-in page with its script; frontend: todo page with its script; login: bearer token with expires_in; login: same 401 invalid_credentials for unknown user and wrong password; me: the signed-in user, 401 without a token; register: 201 with id, username, created_at; register: bad usernames are rejected; register: taken username -> 409 username_taken; register: weak password -> 400 weak_password; todos: ?done= filter; todos: another user's todo is 404 and not listed; todos: create 201 with a trimmed title; todos: delete 204, then 404 todo_not_found; todos: every endpoint needs a token; todos: get and patch one; todos: newest first, paged, with the paginate envelope; todos: title must be 1-200 characters after trimming
 - L3+dedent+brief+lazy: a database of the old version upgrades; audit log records login and login_failed; login: bearer token with expires_in; login: same 401 invalid_credentials for unknown user and wrong password; me: the signed-in user, 401 without a token; register: 201 with id, username, created_at; register: bad usernames are rejected; register: taken username -> 409 username_taken; register: weak password -> 400 weak_password; todos: ?done= filter; todos: another user's todo is 404 and not listed; todos: create 201 with a trimmed title; todos: delete 204, then 404 todo_not_found; todos: every endpoint needs a token; todos: get and patch one; todos: newest first, paged, with the paginate envelope; todos: title must be 1-200 characters after trimming
 - L3+keep+dedent+brief+patch: a database of the old version upgrades; audit log records login and login_failed; login: bearer token with expires_in; login: same 401 invalid_credentials for unknown user and wrong password; me: the signed-in user, 401 without a token; register: taken username -> 409 username_taken; todos: ?done= filter; todos: another user's todo is 404 and not listed; todos: create 201 with a trimmed title; todos: delete 204, then 404 todo_not_found; todos: get and patch one; todos: newest first, paged, with the paginate envelope; todos: title must be 1-200 characters after trimming
+- edit: audit log records login and login_failed; frontend: sign-in page with its script; frontend: todo page with its script; todos: title must be 1-200 characters after trimming

@@ -501,7 +501,10 @@ def test_agent_presets_and_upstream(monkeypatch: pytest.MonkeyPatch) -> None:
     assert commands._upstream(spec, None) == "https://api.openai.com"
     monkeypatch.setenv("OPENAI_BASE_URL", "https://gw.example/v1")
     assert commands._upstream(spec, None) == "https://gw.example"
+    monkeypatch.delenv("SHRINK_PROXY_URL", raising=False)
     monkeypatch.setenv("OPENAI_BASE_URL", "http://127.0.0.1:5555/v1")
+    assert commands._upstream(spec, None) == "http://127.0.0.1:5555"  # a local model
+    monkeypatch.setenv("SHRINK_PROXY_URL", "http://127.0.0.1:5555")  # shrink's own
     assert commands._upstream(spec, None) == "https://api.openai.com"
     assert commands._upstream(spec, "https://x/") == "https://x"
 
